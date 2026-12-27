@@ -1,9 +1,11 @@
+import { inspect, openLevel } from "./maps.js";
+import { enableEffects, refresh } from "./hunt.js";
 import init, { Engine } from "./pkg/sector42_client.js";
 
 const $ = id => document.getElementById(id);
 let canvas = document.querySelector("canvas");
 const title = document.querySelector("h1");
-const gameKeys = ["KeyW","KeyS","KeyA","KeyD","ShiftLeft","Space","ControlLeft"];
+const gameKeys = ["KeyW","KeyS","KeyA","KeyD","ShiftLeft","Space","ControlLeft","KeyF"];
 const held = new Set();
 const touch = matchMedia("(pointer:coarse)").matches;
 let engine, playing = false, imported = false, busy = true;
@@ -11,6 +13,10 @@ let elapsed = 0, score = 0, last = 0, frames = 0, sample = 0, messageTimeout;
 let drag = null, stick = 0, stickId = null, jumping = false;
 let quality = 1;
 let map = "Relay Station";
+let levelIndex = 0;
+let collection, hunting = false, firing = false, tap = false;
+const library = $("library");
+const ended = () => hunting ? engine.kills() === 9 || !engine.health() : score === 3;
 
 function notify(text, duration = 3600) {
   $("notice").textContent = text;
@@ -20,25 +26,42 @@ function notify(text, duration = 3600) {
 }
 
 function showMenu() {
-  const won = score === 3;
+  const finished = ended();
+  const flying = imported && !hunting;
+  const dead = hunting && !engine.health();
   $("intro").hidden = playing;
   $("crosshair").hidden = !playing;
   $("touch").hidden = !playing || !touch;
-  $("hud").hidden = imported || (!playing && !elapsed);
+  $("hud").hidden = hunting || imported || (!playing && !elapsed);
+  $("battle").hidden = !playing || !hunting;
+  $("fire").hidden = $("fireHint").hidden = !hunting;
+  document.body.classList.toggle("battling", playing && hunting);
   $("home").hidden = !imported;
-  $("load").disabled = $("play").disabled = busy;
-  $("label").textContent = won ? "Run complete" : elapsed ? "Paused" : imported ? "Map viewer" : "Demo map";
+  $("next").hidden = !imported || !finished || dead || collection.levels.length < 2;
+  $("next").disabled = busy;
+  for (const id of ["load","play","home","course","browse","switch"]) $(id).disabled = busy;
+  $("hunt").disabled = busy || !engine.can_hunt();
+  $("hunt").title = engine.can_hunt() ? "" : "This map has no collision hulls";
+  $("hunt").setAttribute("aria-pressed", hunting);
+  $("course").setAttribute("aria-pressed", !hunting);
+  $("course").textContent = imported ? "Free flight" : "Time trial";
+  $("label").textContent = dead ? "Signal lost" : finished ? "Run complete" : elapsed ? "Paused" :
+    hunting ? "Drone hunt" : flying ? "Map viewer" : "Demo map";
   title.textContent = map;
-  $("objective").textContent = won ? "All cores recovered in " + clock(elapsed) + "." :
-    imported ? "Free flight · " + (touch ? "Drag to look and fly forward to ascend." : "Space to rise, Ctrl to descend.") :
+  $("objective").textContent = dead ? engine.kills()+" / 9 drones down. Try again." :
+    finished ? (hunting ? "All drones down in " : "All cores recovered in ") + clock(elapsed) + "." :
+    hunting ? "Survive three waves. " + (touch ? "Hold Fire to shoot." : "Hold left click or F to fire.") :
+    flying ? "Free flight · " + (touch ? "Drag to look and fly forward to ascend." : "Space to rise, Ctrl to descend.") :
     "Collect all 3 energy cores as fast as you can.";
-  $("action").textContent = won ? "Run again" : elapsed ? "Resume" : imported ? "Explore map" : "Start run";
-  $("jumptext").textContent = $("jump").textContent = imported ? "Rise" : "Jump";
+  $("action").textContent = finished ? "Run again" : elapsed ? "Resume" :
+    hunting ? "Start hunt" : flying ? "Explore map" : "Start run";
+  $("jumptext").textContent = $("jump").textContent = flying ? "Rise" : "Jump";
   document.title = "Sector42 · " + map;
 }
 
 function reset() {
-  engine.restart();
+  engine.restart(hunting);
+  firing = tap = false;
   score = elapsed = 0;
   $("score").textContent = 0;
   $("timer").textContent = clock(0);
@@ -51,7 +74,7 @@ function pause() {
   playing = false;
   drag = stickId = null;
   stick = 0;
-  jumping = false;
+  jumping = firing = tap = false;
   $("stick").firstElementChild.style.transform = "";
   held.clear();
   if (document.pointerLockElement) document.exitPointerLock();
@@ -59,8 +82,11 @@ function pause() {
 }
 
 function play() {
-  if (playing || busy) return;
-  if (score === 3) reset();
+  if (playing || busy || library.open) return;
+  if (ended()) reset();
+  if (hunting) {
+    try { enableEffects(); } catch { notify("Audio unavailable"); }
+  }
   playing = true;
   $("notice").hidden = true;
   showMenu();
@@ -84,7 +110,8 @@ function frame(now) {
     canvas.width = w;
     canvas.height = h;
   }
-  let keys = stick | (jumping ? 32 : 0);
+  let keys = stick | (jumping ? 32 : 0) | (firing || tap ? 128 : 0);
+  tap = false;
   if (playing) {
     elapsed += dt;
     gameKeys.forEach((code,i) => {if (held.has(code)) keys |= 1<<i;});
@@ -95,7 +122,10 @@ function frame(now) {
   try {
     const mask = engine.frame(w,h,playing ? dt : 0,now/1000,keys);
     const count = (mask&1) + ((mask>>1)&1) + ((mask>>2)&1);
-    if (count !== score) {
+    if (playing && hunting) {
+      refresh(engine);
+      if (ended()) { $("notice").hidden = true; pause(); }
+    } else if (count !== score) {
       score = count;
       $("score").textContent = score;
       if (score === 3) { $("notice").hidden = true; pause(); }
@@ -119,37 +149,61 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-async function load(file) {
-  if (!file || busy) return;
+async function load(files, index = 0) {
+  if (busy) return;
   pause();
   busy = true;
   showMenu();
+  if (!library.open) library.showModal();
+  $("fileStatus").textContent = "Reading map data…";
   try {
-    if (file.size > 96*1024*1024) throw Error("Map files must be under 96 MiB.");
-    map = engine.load(new Uint8Array(await file.arrayBuffer())).slice(0,48) || file.name;
+    const next = files ? await inspect(files) : collection;
+    map = await openLevel(engine,next,index);
+    collection = next;
+    levelIndex = index;
     imported = true;
+    hunting = engine.can_hunt();
     reset();
+    $("fileStatus").textContent = "";
+    library.close();
+    if (!hunting) notify("No player collision data. Free flight is available.");
   } catch (error) {
-    notify("Could not open map. " + error);
+    $("fileStatus").textContent = "Could not open map. " + error;
   } finally {
     busy = false;
     showMenu();
   }
 }
 
-$("load").onclick = () => { pause(); $("file").click(); };
-$("file").onchange = e => { load(e.target.files[0]); e.target.value = ""; };
+$("load").onclick = () => { pause(); library.showModal(); };
+$("browse").onclick = () => $("file").click();
+$("close").onclick = () => library.close();
+$("next").onclick = () => load(null, (levelIndex + 1) % collection.levels.length);
+$("switch").onclick = () => load(null, Number($("level").value));
+$("file").onchange = e => {
+  const files = Array.from(e.target.files);
+  e.target.value = "";
+  if (files.length) load(files);
+};
 $("home").onclick = () => {
   if (busy) return;
   pause();
   engine.station();
   map = "Relay Station";
-  imported = false;
+  imported = hunting = false;
   reset();
 };
+for (const mode of ["course","hunt"]) {
+  $(mode).onclick = () => {
+    if (busy || (mode === "hunt") === hunting) return;
+    pause();
+    hunting = mode === "hunt";
+    reset();
+  };
+}
 window.ondragover = e => { e.preventDefault(); $("drop").hidden = false; };
 window.ondragleave = e => { if (!e.relatedTarget) $("drop").hidden = true; };
-window.ondrop = e => { e.preventDefault(); $("drop").hidden = true; load(e.dataTransfer.files[0]); };
+window.ondrop = e => { e.preventDefault(); $("drop").hidden = true; load(Array.from(e.dataTransfer.files)); };
 $("expand").hidden = !document.fullscreenEnabled;
 $("expand").onclick = async () => {
   try {
@@ -162,12 +216,13 @@ $("pause").onclick = pause;
 window.onblur = pause;
 document.onpointerlockchange = () => { if (!document.pointerLockElement) pause(); };
 window.onkeydown = e => {
-  if (busy || e.altKey || e.metaKey || (!playing && e.ctrlKey)) return;
+  if (busy || library.open || e.altKey || e.metaKey || (!playing && e.ctrlKey)) return;
   if (e.code === "Escape") return pause();
   if (e.code === "Enter" && !playing && e.target.tagName !== "BUTTON") return play();
   if (e.ctrlKey && e.code === "KeyR") return;
   if (e.code === "KeyR" && !e.repeat) return reset();
   if (!playing) return;
+  if (e.code === "KeyF" && !e.repeat) tap = true;
   if (gameKeys.includes(e.code) || e.code.startsWith("Arrow")) {
     e.preventDefault();
     held.add(e.code);
@@ -176,7 +231,12 @@ window.onkeydown = e => {
 window.onkeyup = e => held.delete(e.code);
 
 function controls() {
-  canvas.onclick = play;
+  canvas.onclick = () => { if (!ended()) play(); };
+  const shoot = () => { if (playing && hunting) firing = tap = true; };
+  canvas.onmousedown = e => { if (!touch && e.button === 0) shoot(); };
+  window.onmouseup = () => firing = false;
+  $("fire").onpointerdown = e => { $("fire").setPointerCapture(e.pointerId); shoot(); };
+  $("fire").onlostpointercapture = () => firing = false;
   document.onmousemove = e => {
     if (playing && document.pointerLockElement === canvas) engine.look(e.movementX, e.movementY);
   };

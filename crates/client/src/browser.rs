@@ -22,20 +22,42 @@ impl Engine {
     pub fn backend(&self) -> String {
         self.gpu.backend.clone()
     }
-    pub fn load(&mut self, bytes: &[u8]) -> Result<String, JsValue> {
-        let scene = Scene::from_quake(bytes)?;
+    pub fn maps(bytes: &[u8]) -> Result<Vec<String>, JsValue> {
+        Ok(sector42_bsp::maps(bytes)?)
+    }
+    pub fn palette(bytes: &[u8]) -> Vec<u8> {
+        sector42_bsp::palette(bytes).unwrap_or_default().to_vec()
+    }
+    pub fn load(&mut self, bytes: &[u8], id: &str, palette: &[u8]) -> Result<String, JsValue> {
+        let scene = Scene::from_quake(sector42_bsp::load_with_palette(bytes, id, palette)?)?;
         let name = scene.name.clone();
         self.gpu.replace(&scene);
         self.sim = Simulation::new(scene);
         Ok(name)
+    }
+    pub fn can_hunt(&self) -> bool {
+        self.sim.can_hunt()
     }
     pub fn station(&mut self) {
         let scene = demo::station();
         self.gpu.replace(&scene);
         self.sim = Simulation::new(scene);
     }
-    pub fn restart(&mut self) {
+    pub fn restart(&mut self, hunt: bool) {
+        self.sim.hunting = hunt && self.sim.can_hunt();
         self.sim.restart();
+    }
+    pub fn health(&self) -> u8 {
+        self.sim.hunt.health
+    }
+    pub fn kills(&self) -> u8 {
+        self.sim.hunt.kills
+    }
+    pub fn events(&self) -> u8 {
+        self.sim.hunt.events
+    }
+    pub fn bearing(&self) -> f32 {
+        self.sim.bearing()
     }
     pub fn look(&mut self, dx: f32, dy: f32) {
         self.sim.look(dx, dy);

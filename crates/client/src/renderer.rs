@@ -108,6 +108,22 @@ impl Renderer {
                     ty: gpu::BindingType::Sampler(gpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                gpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    ty: gpu::BindingType::Texture {
+                        sample_type: gpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: gpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                gpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    ty: gpu::BindingType::Sampler(gpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&gpu::PipelineLayoutDescriptor {
@@ -119,7 +135,7 @@ impl Renderer {
         let buffers = [gpu::VertexBufferLayout {
             array_stride: size_of::<Vertex>() as u64,
             step_mode: gpu::VertexStepMode::Vertex,
-            attributes: &gpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Float32x3,3=>Float32x3],
+            attributes: &gpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Float32x3,3=>Float32x3,4=>Float32x2],
         }];
         let pipeline = |sky: bool| {
             device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
@@ -267,12 +283,14 @@ fn upload(
         height: TILE as u32,
         depth_or_array_layers: (scene.pixels.len() / LAYER_BYTES) as u32,
     };
+    // wgpu's GLES backend infers a cube target for square textures with
+    // 6n layers and a plain 2D target for one. Keep the sampler a 2D array.
+    let layers = size.depth_or_array_layers;
+    let padding = u32::from(layers == 1 || layers.is_multiple_of(6));
     let texture = device.create_texture(&gpu::TextureDescriptor {
         label: Some("Materials"),
-        // WebGL allocates a plain TEXTURE_2D for a single layer. Allocate
-        // a spare layer so even one-material BSPs bind to sampler2DArray.
         size: gpu::Extent3d {
-            depth_or_array_layers: size.depth_or_array_layers.max(2),
+            depth_or_array_layers: layers + padding,
             ..size
         },
         mip_level_count: 1,
@@ -301,6 +319,32 @@ fn upload(
         address_mode_v: gpu::AddressMode::Repeat,
         ..Default::default()
     });
+    let atlas = device
+        .create_texture_with_data(
+            queue,
+            &gpu::TextureDescriptor {
+                label: Some("Static lighting"),
+                size: gpu::Extent3d {
+                    width: 2048,
+                    height: (scene.lightmap.len() / 2048) as u32,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: gpu::TextureDimension::D2,
+                format: gpu::TextureFormat::R8Unorm,
+                usage: gpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            gpu::util::TextureDataOrder::LayerMajor,
+            &scene.lightmap,
+        )
+        .create_view(&Default::default());
+    let linear = device.create_sampler(&gpu::SamplerDescriptor {
+        min_filter: gpu::FilterMode::Linear,
+        mag_filter: gpu::FilterMode::Linear,
+        ..Default::default()
+    });
     let group = device.create_bind_group(&gpu::BindGroupDescriptor {
         label: None,
         layout,
@@ -316,6 +360,14 @@ fn upload(
             gpu::BindGroupEntry {
                 binding: 2,
                 resource: gpu::BindingResource::Sampler(&sampler),
+            },
+            gpu::BindGroupEntry {
+                binding: 3,
+                resource: gpu::BindingResource::TextureView(&atlas),
+            },
+            gpu::BindGroupEntry {
+                binding: 4,
+                resource: gpu::BindingResource::Sampler(&linear),
             },
         ],
     });

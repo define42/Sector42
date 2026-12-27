@@ -48,11 +48,14 @@ pub fn station() -> Scene {
     let mut scene = Scene {
         vertices: vec![],
         pixels: textures::generate(),
+        lightmap: vec![128; 2048],
         solids: vec![],
         spawn: vec3(0., 0., 14.),
         yaw: 0.,
         name: "Relay Station".into(),
-        fly: false,
+        imported: false,
+        hulls: None,
+        markers: vec![],
     };
     scene.platforms();
     scene.facades();
@@ -62,6 +65,7 @@ pub fn station() -> Scene {
     }
     // The depth buffer can reject distant surfaces behind the station.
     scene.skyline();
+    crate::combat::meshes(&mut scene.vertices);
     scene
 }
 
@@ -81,6 +85,7 @@ impl Scene {
             };
             let color = m.tint * (shade * occlusion).lerp(Vec3::ONE, m.glow);
             self.vertices.push(Vertex {
+                light_uv: [0.5; 2],
                 pos: p[i].to_array(),
                 uv: uv[i],
                 color: color.to_array(),
@@ -378,6 +383,7 @@ impl Scene {
                 for (offset, lit) in [(a, false), (b, true), (tip, side > 0.)] {
                     let color = if lit { c + vec3(0.49, 0.28, 0.1) } else { c };
                     self.vertices.push(Vertex {
+                        light_uv: [0.5; 2],
                         pos: offset.to_array(),
                         uv: [0., 0.],
                         color: color.to_array(),

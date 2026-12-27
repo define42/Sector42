@@ -1,13 +1,17 @@
+//! CPU scene building and game simulation run on native Rust and WASM.
+//! Only the browser bindings and the GPU backend depend on the web platform.
 #[cfg(target_arch = "wasm32")]
 mod browser;
-#[cfg(any(test, target_arch = "wasm32"))]
-mod demo;
 #[cfg(target_arch = "wasm32")]
 mod renderer;
-#[cfg(any(test, target_arch = "wasm32"))]
-mod scene;
-#[cfg(any(test, target_arch = "wasm32"))]
-mod textures;
 
-#[cfg(any(test, target_arch = "wasm32"))]
+mod combat;
+mod demo;
+mod scene;
 mod simulation;
+mod textures;
+mod walk;
+
+pub use demo::station;
+pub use scene::Scene;
+pub use simulation::Simulation;
