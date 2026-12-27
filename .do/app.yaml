@@ -1,0 +1,21 @@
+name: sector42
+services:
+  - name: game
+    github:
+      repo: define42/Sector42
+      branch: main
+      deploy_on_push: true
+    source_dir: /
+    dockerfile_path: Dockerfile
+    http_port: 8080
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    health_check:
+      http_path: /index.html
+ingress:
+  rules:
+    - component:
+        name: game
+      match:
+        path:
+          prefix: /

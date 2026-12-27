@@ -1,0 +1,131 @@
+struct Camera {
+    view_proj: mat4x4f,
+    inv_view_proj: mat4x4f,
+    eye_time: vec4f,
+    // xyz = centre, w = active
+    cores: array<vec4f,3>,
+    // x = imported, y = linear output
+    flags: vec4f,
+}
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(0) @binding(1) var tiles: texture_2d_array<f32>;
+@group(0) @binding(2) var point_sampler: sampler;
+
+fn output_color(rgb: vec3f) -> vec4f {
+    let c = clamp(rgb,vec3f(0.),vec3f(1.));
+    return vec4f(select(c,pow(c,vec3f(2.2)),camera.flags.y>0.),1.);
+}
+
+struct Pixel {
+    @builtin(position) clip: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) color: vec3f,
+    @location(2) material: vec3f,
+    @location(3) world: vec3f,
+}
+
+@vertex
+fn vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
+    @location(2) color: vec3f, @location(3) material: vec3f) -> Pixel {
+    var p = pos;
+    if material.z > 0. {
+        let core = camera.cores[u32(material.z)-1u];
+        let t = camera.eye_time.w * 1.8;
+        let xz = mat2x2f(cos(t),sin(t),-sin(t),cos(t)) * pos.xz;
+        p = core.xyz + vec3f(xz.x,pos.y+sin(t*1.6)*0.1,xz.y)*core.w;
+    }
+    return Pixel(camera.view_proj * vec4f(p,1.),uv,color,material,p);
+}
+
+const mist = vec3f(0.87,0.42,0.48);
+
+@fragment
+fn pixel(v:Pixel) -> @location(0) vec4f {
+    let p = v.world;
+    let offset = p-camera.eye_time.xyz;
+    let dist = length(offset);
+    let texel = textureSample(tiles, point_sampler, v.uv, i32(v.material.x+0.5)).rgb;
+    var c = v.color * texel;
+    if camera.flags.x < 0.5 {
+        // Warm light reflecting off the horizon, cool shadows in the lower decks.
+        let falloff = exp(-0.027*max(0.,dist-9.));
+        let fog = mix(vec3f(0.24,0.14,0.34),mist,smoothstep(-10.,10.,p.y));
+        c *= mix(vec3f(0.51,0.45,0.73),vec3f(1.),smoothstep(-2.,1.4,p.y))*(1.-v.material.y)+v.material.y;
+        let path = abs(abs(p.x)-1.52);
+        let strip = max(0.,1.-path*1.65) * max(0.,1.-abs(p.y)*3.);
+        if p.z > -3. && p.z < 12.5 { c += vec3f(0.34,0.116,0.038)*strip*strip; }
+        c = mix(fog,c,falloff);
+        for (var i=0u;i<3u;i++) {
+            let core = camera.cores[i];
+            let to_core = core.xyz-camera.eye_time.xyz;
+            let near = clamp(dot(to_core,offset/dist),0.,dist);
+            let d = length(to_core-offset*(near/dist));
+            let halo = max(0.,1.-d*0.68);
+            c += vec3f(0.0,0.45,0.67)*halo*halo*halo*core.w;
+            let pool = max(0.,1.-distance(p,core.xyz-vec3f(0.,1.28,0.))*0.56);
+            c += vec3f(0.0,0.43,0.61)*pool*pool*core.w;
+        }
+    }
+    return output_color(c);
+}
+
+struct Sky {
+    @builtin(position) clip: vec4f,
+    @location(0) ray: vec3f,
+}
+
+@vertex
+fn sky_vertex(@builtin(vertex_index) i: u32) -> Sky {
+    let p = vec2f(f32((i<<1u)&2u),f32(i&2u))*2.-1.;
+    let far = camera.inv_view_proj*vec4f(p,0.5,1.);
+    return Sky(vec4f(p,1.,1.),far.xyz/far.w-camera.eye_time.xyz);
+}
+
+fn hash(p:vec2f) -> f32 {
+    let a = fract(vec3f(p.xyx)*vec3f(0.1031,0.1030,0.0973));
+    let b = a + dot(a,a.yzx+33.33);
+    return fract((b.x+b.y)*b.z);
+}
+
+fn noise(p:vec2f) -> f32 {
+    let q = floor(p);
+    let a = smoothstep(vec2f(0.),vec2f(1.),fract(p));
+    return mix(mix(hash(q),hash(q+vec2f(1.,0.)),a.x),
+               mix(hash(q+vec2f(0.,1.)),hash(q+vec2f(1.)),a.x),a.y);
+}
+
+// A procedural dusk sky. All features are fixed in world space.
+@fragment
+fn sky_pixel(v:Sky) -> @location(0) vec4f {
+    let r = normalize(v.ray);
+    if camera.flags.x > 0. {return output_color(vec3f(0.07,0.09,0.16));}
+    let h = r.y;
+    var c = mix(vec3f(1.1,0.55,0.28),vec3f(0.74,0.26,0.48),smoothstep(0.05,0.39,h));
+    c = mix(c,vec3f(0.12,0.09,0.32),smoothstep(0.24,0.74,h));
+    c = mix(vec3f(0.27,0.14,0.36),c,smoothstep(-0.28,0.12,h));
+    let uv = r.xy / (abs(r.z)+0.01);
+    let star = hash(floor(uv*380.));
+    c += smoothstep(0.28,0.6,h)*step(0.997,star)*vec3f(0.48,0.48,0.65);
+    let axis = normalize(vec3f(0.34,0.415,-1.));
+    let delta = r-axis;
+    let d = length(delta);
+    let slope = dot(delta,vec3f(-0.34,0.941,0.));
+    c += vec3f(0.43,0.16,0.03)*exp(-5.*d);
+    // Planet bands and a fine backlit limb.
+    let radius = 0.168;
+    if d < radius {
+        let y = slope - 0.038*sqrt(1.-d*d/(radius*radius));
+        let bands = noise(vec2f(y*51.,3.))+0.32*noise(vec2f(y*237.,4.));
+        let body = mix(vec3f(1.,0.5,0.26),vec3f(1.,0.96,0.72),smoothstep(-0.14,0.16,y+0.064*bands));
+        c = mix(c,body,0.88);
+        c += vec3f(0.1,0.22,0.22)*smoothstep(0.16,radius,d);
+    }
+    if distance(r,normalize(vec3f(-0.146,0.53,-1.))) < 0.026 {
+        c = vec3f(1.,0.81,0.67);
+    }
+    let clouds = floor(vec2f(r.x+r.z*0.58,h)*360.)/360.*vec2f(5.,33.);
+    let n = noise(clouds)+0.40*noise(clouds*3.)+0.18*noise(clouds*9.);
+    let density = clamp(1.1-abs(h-0.31)*3.2,0.,1.);
+    c = mix(c,vec3f(1.,0.65,0.46),smoothstep(0.86,1.3,n)*density*0.83);
+    return output_color(c);
+}
