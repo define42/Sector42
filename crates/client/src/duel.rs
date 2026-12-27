@@ -180,7 +180,7 @@ pub struct Duel {
     target: Vec3,
     last_aim: Vec3,
     rethink: f32,
-    reload: f32,
+    pub arsenal: crate::arsenal::Arsenal,
     fire_in: f32,
     time: f32,
     hidden: f32,
@@ -204,7 +204,7 @@ impl Duel {
             target: Vec3::ZERO,
             last_aim: Vec3::ZERO,
             rethink: 0.,
-            reload: 0.,
+            arsenal: Default::default(),
             fire_in: 0.,
             time: 0.,
             hidden: 0.,
@@ -225,13 +225,14 @@ impl Duel {
         let v = bot.eye() - eye;
         v.x.atan2(-v.z) - yaw
     }
-    pub fn camera(&self, data: &mut [[f32; 4]; 13]) {
+    pub fn camera(&self, data: &mut [[f32; 4]; 21]) {
         if let Some(body) = &self.body {
             data[9] = body.eye().extend(1.).to_array();
             data[10] = [self.stride, self.muzzle, self.hit, self.time];
         }
         data[12][2] = 2.;
-        data[12][3] = ((self.reload - 0.07) * 8.).max(0.);
+        data[12][3] = self.arsenal.flash;
+        self.arsenal.camera(&mut data[13..]);
     }
     fn point(&mut self, won: bool) {
         if won {
@@ -243,6 +244,7 @@ impl Duel {
         }
         self.body = None;
         self.respawn = 1.15;
+        self.arsenal.reset();
     }
     pub fn fall(&mut self) {
         self.events = 0;
@@ -258,7 +260,7 @@ impl Duel {
             return false;
         }
         self.time += dt;
-        self.reload = (self.reload - dt).max(0.);
+
         self.muzzle = (self.muzzle - dt).max(0.);
         self.hit = (self.hit - dt).max(0.);
         if self.body.is_none() {
@@ -281,29 +283,21 @@ impl Duel {
         let bot = self.body.as_ref().unwrap().eye();
         let delta = eye - bot;
         let visible = arena.cast(bot, eye) == 1.;
-        if firing && self.reload <= 0. {
+        let (damage, recoil) = self.arsenal.update(dt, arena, eye, dir, bot, firing);
+        if self.arsenal.shot {
             self.events |= SHOT;
-            self.reload = 0.19;
-            let wall = arena.cast(eye, eye + dir * 80.) * 80.;
-            // Sphere chain follows the helmet, torso and legs.
-            for (height, radius, damage) in [
-                (0., 0.28, 50),
-                (-0.49, 0.44, 34),
-                (-1.04, 0.37, 26),
-                (-1.39, 0.31, 26),
-            ] {
-                let v = bot + Vec3::Y * height - eye;
-                let t = v.dot(dir);
-                if t > 0. && t < wall && (v - t * dir).length_squared() < radius * radius {
-                    self.rival_health = self.rival_health.saturating_sub(damage);
-                    self.hit = 0.12;
-                    self.events |= HIT;
-                    if self.rival_health == 0 {
-                        self.point(true);
-                        return false;
-                    }
-                    break;
-                }
+        }
+        if recoil > 0 {
+            self.health = self.health.saturating_sub(recoil);
+            self.events |= HURT;
+        }
+        if damage > 0 {
+            self.rival_health = self.rival_health.saturating_sub(damage);
+            self.hit = 0.12;
+            self.events |= HIT;
+            if self.rival_health == 0 {
+                self.point(true);
+                return false;
             }
         }
         self.hazard -= dt;

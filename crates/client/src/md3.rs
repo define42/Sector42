@@ -83,16 +83,33 @@ fn socket(tag: &[u8; 112]) -> Result<Affine3A, String> {
     if !origin.is_finite()
         || origin.abs().max_element() > 32768.
         || !axes.is_finite()
-        || axes.to_cols_array().iter().any(|v| v.abs() > 4.)
+        || axes.to_cols_array().iter().any(|v| v.abs() > 128.)
         || axes.determinant().abs() < 1e-6
     {
-        return Err("Invalid MD3 tag_barrel transform".into());
+        return Err("Invalid MD3 attachment transform".into());
     }
-    Ok(Affine3A::from_mat3_translation(axes, origin))
+    // Exporters sometimes leave modeling scale in the basis vectors.
+    let rotation = Mat3::from_cols(
+        axes.x_axis.normalize(),
+        axes.y_axis.normalize(),
+        axes.z_axis.normalize(),
+    );
+    Ok(Affine3A::from_mat3_translation(rotation, origin))
 }
 
 impl Model {
     fn append(&mut self, bytes: &[u8], transform: Affine3A) -> Result<Option<Affine3A>, String> {
+        let tags = self.pose(bytes, transform, 0, "")?;
+        Ok(tags.into_iter().find(|t| t.0 == "tag_barrel").map(|t| t.1))
+    }
+
+    fn pose(
+        &mut self,
+        bytes: &[u8],
+        transform: Affine3A,
+        frame: usize,
+        skin: &str,
+    ) -> Result<Vec<(String, Affine3A)>, String> {
         let data = block(bytes)?;
         if uint(data, 4) != 15 {
             return Err("Expected MD3 version 15".into());
@@ -103,11 +120,19 @@ impl Model {
         }
         records::<56>(data, 92, frames)?;
         let all_tags = records::<112>(data, 96, frames * tags)?;
-        let barrel = all_tags[..tags]
-            .iter()
-            .find(|t| name(&t[..64]) == "tag_barrel")
-            .map(socket)
-            .transpose()?;
+        if frame >= frames {
+            return Err("Invalid pose index".into());
+        }
+        let mut sockets = Vec::new();
+        for tag in &all_tags[frame * tags..(frame + 1) * tags] {
+            let id = name(&tag[..64]);
+            if matches!(
+                id.as_str(),
+                "tag_barrel" | "tag_torso" | "tag_head" | "tag_weapon"
+            ) {
+                sockets.push((id, transform * socket(tag)?));
+            }
+        }
 
         let start = uint(data, 100);
         if start < 108 {
@@ -120,16 +145,23 @@ impl Model {
             if uint(surface, 72) != frames {
                 return Err("MD3 surface frame count mismatch".into());
             }
-            self.surface(surface, frames, transform)?;
+            self.surface(surface, frames, transform, frame, skin)?;
             tail = &tail[surface.len()..];
         }
         if self.vertices.len() == initial {
             return Err("MD3 has no triangles".into());
         }
-        Ok(barrel)
+        Ok(sockets)
     }
 
-    fn surface(&mut self, data: &[u8], frames: usize, transform: Affine3A) -> Result<(), String> {
+    fn surface(
+        &mut self,
+        data: &[u8],
+        frames: usize,
+        transform: Affine3A,
+        frame: usize,
+        skin: &str,
+    ) -> Result<(), String> {
         let (skins, verts, tris) = (uint(data, 76), uint(data, 80), uint(data, 84));
         if skins > 256 || verts > 65_536 || tris > 131_072 - self.vertices.len() / 3 {
             return Err("MD3 geometry too large".into());
@@ -138,6 +170,7 @@ impl Model {
         let shaders = records::<68>(data, 92, skins)?;
         let coords = records::<8>(data, 96, verts)?;
         let points = records::<8>(data, 100, verts * frames)?;
+        let points = &points[frame * verts..(frame + 1) * verts];
         if triangles.is_empty() {
             return Ok(());
         }
@@ -145,6 +178,14 @@ impl Model {
         // Shaders are alternative skins. Use the first, falling back to the
         // surface name when an external skin file normally supplies the path.
         let mut material = shaders.first().map(|s| name(&s[..64])).unwrap_or_default();
+        let part = name(&data[4..68]);
+        if let Some((_, path)) = skin
+            .lines()
+            .filter_map(|line| line.split_once(','))
+            .find(|(k, _)| k.trim().eq_ignore_ascii_case(&part))
+        {
+            material = path.trim().to_ascii_lowercase();
+        }
         if material.is_empty() {
             material = name(&data[4..68]);
         }
@@ -193,6 +234,58 @@ impl Model {
         }
         Ok(())
     }
+}
+
+pub const POSES: usize = 8;
+
+// The upper body and head use the moving local coordinate frames in the
+// character files. Bake a short run cycle once, then draw one pose per step.
+pub fn character(
+    lower: &[u8],
+    upper: &[u8],
+    head: &[u8],
+    gun: &[u8],
+    skin: &str,
+    cfg: &str,
+) -> Result<Model, String> {
+    let clips: Vec<_> = cfg
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            Some((
+                fields.next()?.parse::<i32>().ok()?,
+                fields.next()?.parse::<i32>().ok()?,
+            ))
+        })
+        .collect();
+    if clips.len() < 16
+        || clips
+            .iter()
+            .any(|&(i, n)| !(0..1024).contains(&i) || n.unsigned_abs() > 1024)
+    {
+        return Err("Invalid animation table".into());
+    }
+    let run = clips[15].0 - (clips[13].0 - clips[6].0);
+    let get = |tags: &[(String, Affine3A)], key: &str| {
+        tags.iter()
+            .find(|t| t.0 == key)
+            .map(|t| t.1)
+            .ok_or("Missing character joint")
+    };
+    let mut model = Model::default();
+    for i in 0..POSES {
+        let frame = run + (i as i32 * clips[15].1.abs()) / POSES as i32;
+        let legs = model.pose(lower, Affine3A::IDENTITY, frame as usize, skin)?;
+        let torso = model.pose(upper, get(&legs, "tag_torso")?, clips[11].0 as usize, skin)?;
+        model.pose(head, get(&torso, "tag_head")?, 0, skin)?;
+        model.pose(gun, get(&torso, "tag_weapon")?, 0, "")?;
+    }
+    for v in &mut model.vertices {
+        let [x, y, z] = v.pos;
+        v.pos = [y / 32., (z - 22.) / 32., x / 32.];
+        v.surface[2] = -5.;
+    }
+    Ok(model)
 }
 
 #[cfg(test)]

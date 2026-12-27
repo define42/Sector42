@@ -5,10 +5,12 @@ mod browser;
 #[cfg(target_arch = "wasm32")]
 mod renderer;
 
+mod arsenal;
 mod combat;
 mod demo;
 mod duel;
 #[cfg(any(test, target_arch = "wasm32"))]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod md3;
 mod scene;
 mod simulation;

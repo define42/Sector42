@@ -240,7 +240,7 @@ impl Hunt {
         }
     }
 
-    pub fn camera(&self, data: &mut [[f32; 4]; 13]) {
+    pub fn camera(&self, data: &mut [[f32; 4]; 21]) {
         for (i, d) in self.drones.iter().enumerate() {
             let state = if d.hp == 0 {
                 0.
@@ -281,7 +281,7 @@ pub fn meshes(vertices: &mut Vec<crate::scene::Vertex>) {
     let armor = vec3(0.24, 0.30, 0.42);
     let orange = vec3(1., 0.38, 0.055);
     let light = vec3(0.85, 0.95, 1.);
-    for slot in 1..=4 {
+    for slot in 1..=13 {
         let mut part = |p: Vec3, size: Vec3, c: Vec3, eye: bool| {
             let h = size * 0.5;
             for n in [Vec3::X, Vec3::Y, Vec3::Z] {
@@ -312,6 +312,12 @@ pub fn meshes(vertices: &mut Vec<crate::scene::Vertex>) {
                 }
             }
         };
+        if slot >= 5 {
+            if slot != 5 {
+                part(Vec3::ZERO, Vec3::splat(0.18), light, true);
+            }
+            continue;
+        }
         if slot == 4 {
             // The duel bot's origin is the centre of its visor.
             let red = vec3(1., 0.12, 0.07);

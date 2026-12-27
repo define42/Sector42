@@ -35,6 +35,8 @@
       <div class="row"><select id="level"></select><button id="switch">Open</button></div>
     </div>
     <h3>OpenArena</h3>
+    <button id="arenaOpen">Play included arenas</button>
+    <p class="fine"><a href="pkg/oa/credits.txt" target="_blank" rel="noopener">Credits and licenses</a> · <a href="https://github.com/define42/Sector42/tree/main/games/openarena" target="_blank" rel="noopener">Original packs</a></p>
     <p>Select your local <strong>PK3</strong> files together. Include maps, textures and optional weapon models. You can also load a weapon pack on its own.</p>
     <h3>Quake</h3>
     <p>Select <strong>pak0.pak</strong> and <strong>pak1.pak</strong> together from your local id1 folder, or choose a single BSP.</p>
@@ -47,6 +49,7 @@
   <main>
     <canvas aria-label="First-person 3D viewport"></canvas>
     <div id="battle" hidden>
+      <div id="inventory" hidden></div>
       <div id="weapon"><img src="pulse.svg" alt=""><i></i></div>
       <div id="damage"></div>
       <div id="radar"><b>▲</b></div>
@@ -67,8 +70,16 @@
       </div>
       <div id="actions">
         <div id="options">
-          <label id="model" hidden>Weapon model
-            <select id="weaponSelect" title="Changes the model and sound. Pulse rifle rules still apply.">
+          <label id="opponent" hidden>Opponent
+            <select id="actor">
+              <option value="skelebot">Skelebot</option>
+              <option value="gargoyle">Gargoyle</option>
+              <option value="merman">Merman</option>
+              <option value="smarine">Space Marine</option>
+            </select>
+          </label>
+          <label id="model" hidden>Weapon
+            <select id="weaponSelect" title="Select weapon or press Q during combat">
               <option value="">Pulse rifle</option>
             </select>
           </label>
@@ -82,6 +93,7 @@
             </select>
           </label>
         </div>
+        <button id="arenaStart" disabled>Play OpenArena</button>
         <button id="next" hidden>Next map</button>
         <button id="play" disabled>
           <svg viewBox="0 0 20 20"><path d="M4 2v16l13-8Z" fill="currentColor"/></svg>

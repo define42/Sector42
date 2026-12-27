@@ -19,6 +19,7 @@ setup:
 
 build: setup
 	./build.sh
+	python3 -B tools/arenas.py
 
 serve: build
 	python3 -m http.server "$(PORT)" --bind "$(HOST)" --directory web

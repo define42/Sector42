@@ -71,7 +71,7 @@ export class Armory {
       ]);
       if (version !== this.version) return;
       const materials = engine.prepare_weapon(body, barrel);
-      const tiles = await model.tiles(materials);
+      const tiles = await model.tiles(materials,256);
       if (version !== this.version) return;
       engine.install_weapon(tiles);
       this.current = id;

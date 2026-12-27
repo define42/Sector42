@@ -10,6 +10,26 @@ to play on local OpenArena, Quake or LibreQuake levels.
 
 ![Relay Station at dusk with an energy core above the bridge](docs/relay-station.jpg)
 
+## Play OpenArena maps
+
+Select **Play OpenArena** or open [the duel menu](http://localhost:3000/?openarena)
+after starting the server. Choose Skelebot, Gargoyle, Merman or Space Marine
+and a skill level. **Maps → Selected level → Open** switches arenas.
+
+In an arena duel, use **1–9** for the gauntlet, machine gun, shotgun,
+grenade launcher, rocket launcher, lightning gun, railgun, plasma gun and BFG.
+Weapons have distinct ranges, damage and cooldowns. Watch out for splash
+damage when firing near walls. Ammo is unlimited. Sector42 runs its own
+first-to-five duel rules and bot AI. This mode omits pickups, jump pads,
+moving doors, campaign progression and multiplayer.
+
+During `make build`, [the arena packer](tools/arenas.py) reads the supplied
+[PK3s](games/openarena) in filename order, applying later overrides. It
+generates 85 individual map packs, shared materials, animated character
+models, weapon assets and credits in `web/pkg/oa/`. The server distributes
+only the generated subset. The browser requests the selected map and bot
+on demand. **Maps → Credits and licenses** links to the included notices.
+
 ## Run locally
 
 Install stable Rust with rustup, a system C toolchain, Make and Python 3.
@@ -54,10 +74,10 @@ On touchscreens use the left stick to move and drag the view to turn.
 
 The built-in pulse rifle works without any additional files. To preview
 your own PK3 models, select them in **Maps → Choose files**. You can choose
-a weapon pack alone or alongside maps. Select **Weapon model** before a
+a weapon pack alone or alongside maps. Select **Weapon** before a
 match or while paused. The selection applies to Bot duel and Drone hunt on
 any map. It changes the first-person model and optional firing sound.
-All models use the same pulse rifle damage, ammunition and firing rate.
+Outside the included arena duels, models use the pulse rifle rules.
 
 To ship a pack with the site, put locally supplied PK3s in `assets/weapons/`
 and run the following command at the repository root with Python 3 installed.
@@ -73,14 +93,13 @@ embedded license notices. It excludes maps, game code and music. Review
 the output, credits and any source distribution obligations before publishing.
 Commit `web/armory/index.json` and `web/armory/weapons.pk3` together for
 deployment. The original inputs are Git-ignored and excluded from Docker.
-The default catalog is empty. No OpenArena weapon files are included.
+This custom catalog starts empty and is separate from the arena pack.
 
 For custom packs, use `models/weapons2/<id>/<id>.md3` or
 `models/weapons/<id>/<id>.md3`. The loader displays the first frame and
 can mount an optional `<id>_barrel.md3` on `tag_barrel`. Place referenced
 images alongside the model and keep optional PCM firing sounds under
-`sound/weapons/<id>/fire.wav` (maximum four seconds and 1 MiB). Animated
-skins and weapon-specific gameplay are outside this importer.
+`sound/weapons/<id>/fire.wav` (maximum four seconds and 1 MiB). Custom packs do not define new gameplay rules.
 
 ## Play a single-player Bot duel
 
@@ -141,7 +160,7 @@ hulls open in free flight only.
 - ZIP32 with stored or deflate compression. The library accepts up to 256
   matching files, 192 MiB per file and 320 MiB total after extraction.
 - Tested against the 52 standalone BSPs in LibreQuake v0.09-beta's server
-  package. No game archives are included. To run the optional movement and
+  package. No LibreQuake archives are included. To run the optional movement and
   automated combat test on a directory of playable BSPs, use
 
 ```sh
@@ -150,7 +169,7 @@ SECTOR42_MAPS=/absolute/path/to/maps cargo test -p sector42-client local_map_wal
 
 The optional Bot duel test runs two matches per IBSP46 map, one with an
 auto-aiming player and one with an idle player. Both outcomes were verified
-on the 50 maps in OpenArena's `pak1-maps.pk3` from Debian's `openarena-081-maps`.
+on all 85 included OpenArena maps after applying patches.
 
 ```sh
 SECTOR42_ARENAS=/absolute/path/to/maps cargo test -p sector42-client local_duel -- --ignored --nocapture

@@ -3,7 +3,7 @@
 import { directory, extract } from "./archive.js";
 
 const MiB = 1024 * 1024;
-const tileSize = 128 * 128 * 4;
+
 const mapPath = /^maps\/[^/]+\.bsp$/i;
 const materials = /^scripts\/[^/]+\.shader$/i;
 const imageType = /\.(tga|jpe?g|png)$/i;
@@ -37,7 +37,9 @@ export async function indexPk3(files) {
     });
   }
   let shaders;
-  async function tiles(names) {
+  async function tiles(names, side = 128) {
+    if (![128,256].includes(side)) throw Error("Invalid tile size");
+    const tileSize = side * side * 4;
     if (names.length > 256) throw Error("Too many textures.");
     shaders ??= await readMaterials(entries);
     const atlas = new Uint8Array(names.length * tileSize);
@@ -242,13 +244,14 @@ async function decodeImage(data, tile, budget) {
       p += size;
     }
   }
-  const bitmap = await createImageBitmap(new Blob([data]), {resizeWidth:128, resizeHeight:128});
+  const side = Math.sqrt(tile.length/4);
+  const bitmap = await createImageBitmap(new Blob([data]), {resizeWidth:side, resizeHeight:side});
   try {
     const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 128;
+    canvas.width = canvas.height = side;
     const ctx = canvas.getContext("2d");
-    ctx.drawImage(bitmap, 0, 0, 128, 128);
-    tile.set(ctx.getImageData(0, 0, 128, 128).data);
+    ctx.drawImage(bitmap, 0, 0, side, side);
+    tile.set(ctx.getImageData(0, 0, side, side).data);
   } finally { bitmap.close(); }
 }
 
@@ -283,17 +286,18 @@ function decodeTga(data, tile, budget) {
   }
   check(pixels.length >= w * h * stride);
   const source = indexed ? data : pixels;
-  for (let y = 0; y < 128; y++) {
-    const sy = Math.floor(((flags & 32 ? y : 127-y) + 0.5) * h / 128);
-    for (let x = 0; x < 128; x++) {
-      const sx = Math.floor(((flags & 16 ? 127-x : x) + 0.5) * w / 128);
+  const side = Math.sqrt(tile.length/4);
+  for (let y = 0; y < side; y++) {
+    const sy = Math.floor(((flags & 32 ? y : side-1-y) + 0.5) * h / side);
+    for (let x = 0; x < side; x++) {
+      const sx = Math.floor(((flags & 16 ? side-1-x : x) + 0.5) * w / side);
       let src = (sy*w + sx) * stride;
       if (indexed) {
         const index = pixels[src] - first;
         check(index >= 0 && index < colors);
         src = palette + index * channels;
       }
-      const dst = (y*128 + x) * 4;
+      const dst = (y*side + x) * 4;
       tile[dst] = source[src + (grayscale ? 0 : 2)];
       tile[dst+1] = source[src + (grayscale ? 0 : 1)];
       tile[dst+2] = source[src];
@@ -303,11 +307,12 @@ function decodeTga(data, tile, budget) {
 }
 
 function missing(name, tile) {
+  const side = Math.sqrt(tile.length/4);
   let hash = 0;
   for (const c of name) hash = Math.imul(hash, 31) + c.charCodeAt(0);
-  for (let y = 0; y < 128; y++) {
-    for (let x = 0; x < 128; x++) {
-      const p = (y*128+x)*4;
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      const p = (y*side+x)*4;
       const base = x < 2 || y < 2 ? 65 : 116 + ((x ^ y) & 7);
       tile[p] = base + (hash & 31);
       tile[p+1] = base + ((hash >> 5) & 31);

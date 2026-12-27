@@ -275,11 +275,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Brushes, String> {
                 }
             }
         }
-        if !super::valid(bounds.min)
-            || !super::valid(bounds.max)
-            || (0..3).any(|axis| bounds.min[axis] > bounds.max[axis])
-        {
+        if !super::valid(bounds.min) || !super::valid(bounds.max) {
             return Err("Missing or invalid axial IBSP brush bounds".into());
+        }
+        // Some compilers emit redundant bevels with contradictory axial
+        // planes (e.g. oa_thor). Their intersection is empty.
+        if (0..3).any(|axis| bounds.min[axis] > bounds.max[axis]) {
+            world.planes.truncate(first);
+            continue;
         }
         world.brushes.push(Brush {
             bounds,

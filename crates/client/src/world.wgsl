@@ -6,6 +6,7 @@ struct Camera {
     cores: array<vec4f,3>,
     // x = imported, y = linear output, z = combat, w = weapon flash
     flags: vec4f,
+    shots: array<vec4f,8>,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var tiles: texture_2d_array<f32>;
@@ -33,7 +34,20 @@ fn vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
     @location(2) color: vec3f, @location(3) material: vec3f, @location(4) light_uv: vec2f) -> Pixel {
     var p = pos;
     var tint = color;
-    if material.z == -4. {
+    if material.z <= -6. {
+        let shot=camera.shots[u32(-material.z)-6u];
+        p=shot.xyz+pos*select(1.,4.*(5.5-shot.w),shot.w>=4.);
+        tint=vec3f(1.,0.46,0.07);
+        if shot.w==2. {tint=vec3f(0.2,0.72,1.);}
+        if shot.w==3. {tint=vec3f(0.34,1.,0.38);}
+        if shot.w==0. {p=vec3f(0.);}
+    } else if material.z == -5. {
+        let r = camera.cores[0].xyz;
+        let m = camera.cores[1];
+        let f = normalize(vec3f(camera.eye_time.x-r.x+0.00001,0.,camera.eye_time.z-r.z));
+        p = r + vec3f(f.z,0.,-f.x)*pos.x + vec3f(0.,pos.y,0.) + f*pos.z;
+        tint *= 1.36 + m.z*11. + m.y*max(pos.z,0.)*4.;
+    } else if material.z == -4. {
         let rival = camera.cores[0];
         let motion = camera.cores[1];
         let to_eye = camera.eye_time.xyz - rival.xyz;
@@ -71,6 +85,7 @@ fn pixel(v:Pixel) -> @location(0) vec4f {
     let offset = p-camera.eye_time.xyz;
     let dist = length(offset);
     let texel = textureSample(tiles, point_sampler, v.uv, i32(v.material.x+0.5)).rgb;
+    if v.material.z == -5. {return output_color(texel*v.color + vec3f(0.08,0.03,0.025));}
     if v.material.z < 0. {return output_color(v.color);}
     var c = v.color * texel;
     if camera.flags.x > 0.5 {

@@ -166,11 +166,11 @@ impl Simulation {
         self.pitch = 0.;
     }
 
-    pub fn camera(&self, aspect: f32, time: f32) -> [[f32; 4]; 13] {
+    pub fn camera(&self, aspect: f32, time: f32) -> [[f32; 4]; 21] {
         let eye = self.eye();
         let vp = Mat4::perspective_rh(1.13, aspect, 0.04, 512.)
             * Mat4::look_to_rh(eye, self.direction(), Vec3::Y);
-        let mut data = [[0.; 4]; 13];
+        let mut data = [[0.; 4]; 21];
         data[..4].copy_from_slice(&vp.to_cols_array_2d());
         data[4..8].copy_from_slice(&vp.inverse().to_cols_array_2d());
         data[8] = eye.extend(time).to_array();

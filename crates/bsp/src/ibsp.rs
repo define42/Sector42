@@ -78,7 +78,10 @@ pub fn load(bytes: &[u8]) -> Result<Level, String> {
         let vertex = |i: usize| -> Result<Vertex, String> {
             let raw = source.get(i).ok_or("Invalid IBSP mesh vertex")?;
             let position = point(raw, 0);
-            let uv = [scalar(raw, 12), scalar(raw, 16)];
+            // Some old compilers leave huge finite offsets on tiled faces.
+            // Retain the fractional repeat without relaxing position checks.
+            let uv = [scalar(raw, 12), scalar(raw, 16)]
+                .map(|v| if v.abs() > 1e7 { v.fract() } else { v });
             let normal = point(raw, 28);
             if position
                 .iter()

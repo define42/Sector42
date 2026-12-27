@@ -14,3 +14,7 @@
 !web/armory/weapons.pk3
 !web/fonts/
 !nginx.conf
+
+!tools/arenas.py
+!tools/bundle_weapons.py
+!games/openarena/*.pk3

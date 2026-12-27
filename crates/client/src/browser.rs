@@ -12,6 +12,7 @@ pub struct Engine {
     gpu: Renderer,
     sim: Simulation,
     pending: Option<sector42_bsp::ibsp::Level>,
+    pending_actor: Option<md3::Model>,
     pending_weapon: Option<md3::Model>,
 }
 
@@ -25,6 +26,7 @@ impl Engine {
             gpu,
             sim: Simulation::new(scene),
             pending: None,
+            pending_actor: None,
             pending_weapon: None,
         })
     }
@@ -78,7 +80,7 @@ impl Engine {
     }
     pub fn install_weapon(&mut self, tiles: Vec<u8>) -> Result<(), JsValue> {
         let model = self.pending_weapon.take().ok_or("No pending weapon")?;
-        if tiles.len() != model.materials.len() * LAYER_BYTES {
+        if tiles.len() != model.materials.len() * LAYER_BYTES * 4 {
             return Err("Invalid weapon texture layers".into());
         }
         self.gpu.install_weapon(model.vertices, &tiles);
@@ -86,6 +88,32 @@ impl Engine {
     }
     pub fn discard_weapon(&mut self) {
         self.pending_weapon = None;
+    }
+    pub fn prepare_actor(
+        &mut self,
+        lower: &[u8],
+        upper: &[u8],
+        head: &[u8],
+        gun: &[u8],
+        skin: &str,
+        cfg: &str,
+    ) -> Result<Vec<String>, JsValue> {
+        let model = md3::character(lower, upper, head, gun, skin, cfg)?;
+        let names = model.materials.clone();
+        self.pending_actor = Some(model);
+        Ok(names)
+    }
+    pub fn install_actor(&mut self, tiles: Vec<u8>) -> Result<(), JsValue> {
+        let model = self.pending_actor.take().ok_or("Missing opponent")?;
+        if tiles.len() != model.materials.len() * LAYER_BYTES * 4 {
+            return Err("Invalid opponent textures".into());
+        }
+        self.gpu.install_actor(&model.vertices, &tiles);
+        Ok(())
+    }
+    pub fn clear_actor(&mut self) {
+        self.pending_actor = None;
+        self.gpu.clear_actor();
     }
     pub fn clear_weapon(&mut self) {
         self.discard_weapon();
@@ -104,6 +132,11 @@ impl Engine {
         self.sim.difficulty = difficulty;
         self.sim.duel = (duel && self.sim.hunting).then(|| crate::duel::Duel::new(difficulty));
         self.sim.restart();
+    }
+    pub fn select_weapon(&mut self, id: &str) {
+        if let Some(duel) = &mut self.sim.duel {
+            duel.arsenal.weapon = crate::arsenal::Weapon::from_id(id);
+        }
     }
     pub fn health(&self) -> u8 {
         self.sim

@@ -1,4 +1,4 @@
-use crate::scene::{LAYER_BYTES, Scene, TILE, Vertex};
+use crate::scene::{Scene, TILE, Vertex};
 use glam::Vec3;
 use wasm_bindgen::JsValue;
 use web_sys::HtmlCanvasElement;
@@ -13,6 +13,7 @@ pub struct Renderer {
     depth: gpu::TextureView,
     scene: Mesh,
     weapon: Option<Mesh>,
+    actor: Option<Mesh>,
     layout: gpu::BindGroupLayout,
     world: gpu::RenderPipeline,
     sky: gpu::RenderPipeline,
@@ -31,7 +32,7 @@ enum Source<'a> {
     Weapon(&'a [Vertex], &'a [u8]),
 }
 
-type Camera = [[f32; 4]; 13];
+type Camera = [[f32; 4]; 21];
 
 impl Renderer {
     pub async fn new(
@@ -191,6 +192,7 @@ impl Renderer {
             depth,
             scene,
             weapon: None,
+            actor: None,
             layout,
             world,
             sky,
@@ -209,6 +211,18 @@ impl Renderer {
         );
     }
 
+    pub fn clear_actor(&mut self) {
+        self.actor = None;
+    }
+    pub fn install_actor(&mut self, vertices: &[Vertex], tiles: &[u8]) {
+        self.actor = Some(upload(
+            &self.device,
+            &self.queue,
+            &self.layout,
+            &self.camera,
+            Source::Weapon(vertices, tiles),
+        ));
+    }
     pub fn clear_weapon(&mut self) {
         self.weapon = None;
     }
@@ -256,6 +270,13 @@ impl Renderer {
             self.surface.configure(&self.device, &self.config);
             self.depth = depth_view(&self.device, &self.config);
         }
+        let actor = self
+            .actor
+            .as_ref()
+            .filter(|_| data[12][2] == 2. && data[9][3] > 0.);
+        if actor.is_some() {
+            data[12][2] = 3.;
+        }
         data[12][1] = u8::from(self.config.format.is_srgb()) as f32;
         self.queue
             .write_buffer(&self.camera, 0, bytemuck::bytes_of(&data));
@@ -302,6 +323,17 @@ impl Renderer {
             pass.set_vertex_buffer(0, mesh.geometry.slice(..));
             pass.draw(0..mesh.count, 0..1);
             if draw_sky {
+                if let Some(bot) = actor {
+                    let count = bot.count / crate::md3::POSES as u32;
+                    let first = (data[10][0] / std::f32::consts::TAU * crate::md3::POSES as f32)
+                        as u32
+                        % crate::md3::POSES as u32
+                        * count;
+                    pass.set_bind_group(0, &bot.group, &[]);
+                    pass.set_vertex_buffer(0, bot.geometry.slice(..));
+                    pass.draw(first..first + count, 0..1);
+                    pass.set_bind_group(0, &mesh.group, &[]);
+                }
                 pass.set_pipeline(&self.sky);
                 pass.draw(0..3, 0..1);
             }
@@ -344,6 +376,11 @@ fn upload(
 ) -> Mesh {
     // Share the material layout. A neutral row fills the unused lightmap
     // slot for a viewmodel, whose lighting is camera-relative.
+    let side = if matches!(&source, Source::Weapon(..)) {
+        TILE * 2
+    } else {
+        TILE
+    };
     let (vertices, pixels, lightmap, rgb, filter): (&[Vertex], &[u8], &[u8], bool, _) = match source
     {
         Source::World(s) => (
@@ -351,7 +388,11 @@ fn upload(
             &s.pixels,
             &s.lightmap,
             s.ibsp,
-            gpu::FilterMode::Nearest,
+            if s.ibsp {
+                gpu::FilterMode::Linear
+            } else {
+                gpu::FilterMode::Nearest
+            },
         ),
         Source::Weapon(v, p) => (v, p, &[255; 2048], false, gpu::FilterMode::Linear),
     };
@@ -361,9 +402,9 @@ fn upload(
         usage: gpu::BufferUsages::VERTEX,
     });
     let size = gpu::Extent3d {
-        width: TILE as u32,
-        height: TILE as u32,
-        depth_or_array_layers: (pixels.len() / LAYER_BYTES) as u32,
+        width: side as u32,
+        height: side as u32,
+        depth_or_array_layers: (pixels.len() / (4 * side * side)) as u32,
     };
     // wgpu's GLES backend infers a cube target for square textures with
     // 6n layers and a plain 2D target for one. Keep the sampler a 2D array.

@@ -1,3 +1,4 @@
+import { arenaCollection, loadActor } from "./arena.js";
 import { inspect, openLevel } from "./maps.js";
 import { enableEffects, refresh, setShotSound } from "./hunt.js";
 import { Armory, bundledWeapons } from "./armory.js";
@@ -16,6 +17,7 @@ let quality = 1;
 let map = "Relay Station";
 let levelIndex = 0;
 let collection, mode = "course", firing = false, tap = false;
+const inArena = () => imported && !!collection?.arena;
 const library = $("library");
 function ended() {
   if (mode === "duel") return engine.kills() >= 5 || engine.rival_points() >= 5;
@@ -42,16 +44,20 @@ function showMenu() {
   $("battle").hidden = !playing || !hunting;
   $("fire").hidden = $("fireHint").hidden = !hunting;
   document.body.classList.toggle("battling", playing && hunting);
+  $("arenaStart").hidden = imported || playing || elapsed > 0 || hunting;
+  $("opponent").hidden = !inArena() || !duel;
+  $("actor").disabled = busy;
   $("home").hidden = !imported;
   $("next").hidden = !imported || !finished || dead || collection.levels.length < 2;
   $("next").disabled = busy;
-  for (const id of ["load","play","home","course","browse","switch"]) $(id).disabled = busy;
+  for (const id of ["load","play","home","course","browse","switch","arenaStart","arenaOpen"]) $(id).disabled = busy;
   for (const id of ["hunt","duel"]) {
     $(id).disabled = busy || !engine.can_hunt();
     $(id).title = engine.can_hunt() ? "" : "This map has no collision hulls";
     $(id).setAttribute("aria-pressed", mode === id);
   }
   $("skill").hidden = !duel || (elapsed > 0 && !finished);
+  $("inventory").hidden = !inArena() || !duel;
   $("model").hidden = !hunting || !armory.items.length;
   $("weaponSelect").disabled = busy;
   $("difficulty").disabled = busy;
@@ -59,11 +65,12 @@ function showMenu() {
   $("course").textContent = imported ? "Free flight" : "Time trial";
   $("label").textContent = duel && finished ? (dead ? "Defeat" : "Victory") :
     dead ? "Signal lost" : finished ? "Run complete" : elapsed ? "Paused" :
-    duel ? "Bot duel" : hunting ? "Drone hunt" : flying ? "Map viewer" : "Demo map";
+    duel && inArena() ? "OpenArena · Bot duel" : duel ? "Bot duel" : hunting ? "Drone hunt" : flying ? "Map viewer" : "Demo map";
   title.textContent = map;
   const fireHint = touch ? "Hold Fire to shoot." : "Hold left click or F to fire.";
   $("objective").textContent = duel && (finished || elapsed) ?
     "You " + engine.kills() + " – " + engine.rival_points() + " Bot · " + clock(elapsed) :
+    duel && inArena() ? "First to 5 frags. " + (touch ? "Hold Fire to shoot." : "F or click to fire · 1–9 or Q to switch.") :
     duel ? "First to 5 frags. " + fireHint :
     dead ? engine.kills()+" / 9 drones down. Try again." :
     finished ? (hunting ? "All drones down in " : "All cores recovered in ") + clock(elapsed) + "." :
@@ -78,6 +85,7 @@ function showMenu() {
 
 function reset() {
   engine.restart(mode === "hunt", mode === "duel", Number($("difficulty").value));
+  if (inArena()) engine.select_weapon(armory.current);
   firing = tap = false;
   score = elapsed = 0;
   $("score").textContent = 0;
@@ -171,6 +179,12 @@ async function loadModels(pack, bundled = false) {
   const task = armory.load(pack,bundled);
   $("weaponSelect").replaceChildren(new Option("Pulse rifle",""),
     ...armory.items.map(m => new Option(m.label,m.id)));
+  $("inventory").replaceChildren(...pack.weapons.filter(m => m.icon).map((w,i) => {
+    const slot = document.createElement("span");
+    slot.dataset.id=w.id;
+    slot.append(w.icon, String(i+1));
+    return slot;
+  }));
   await task;
 }
 
@@ -186,9 +200,12 @@ async function load(files, index = 0) {
   if (!library.open) library.showModal();
   $("fileStatus").textContent = "Reading map data…";
   try {
-    const next = files ? await inspect(files) : collection;
+    const next = files === "arena" ? await arenaCollection() : files ? await inspect(files) : collection;
+    if (files === "arena") index = next.levels.findIndex(level => level.label === "oa_rpg3dm2");
+    const switching = !inArena() || !next.arena;
     if (next.levels.length) {
       map = await openLevel(engine,next,index);
+      if (inArena() && !next.arena) leaveArena();
       collection = next;
       levelIndex = index;
       imported = true;
@@ -197,6 +214,12 @@ async function load(files, index = 0) {
     } else if (mode === "course" && engine.can_hunt()) {
       mode = "duel";
       reset();
+    }
+    if (inArena() && switching && next.arena) {
+      try {
+        await loadModels(next.arena);
+        await loadActor(engine,next.arena,$("actor").value);
+      } catch (error) { notify("Using fallback equipment. " + error); }
     }
     if (files && next.weapons.length) {
       try { await loadModels(next); }
@@ -213,6 +236,24 @@ async function load(files, index = 0) {
   }
 }
 
+function leaveArena() {
+  engine.clear_actor();
+  armory.equip("");
+  armory.items = armory.bundled;
+  $("weaponSelect").replaceChildren(new Option("Pulse rifle",""),
+    ...armory.items.map(m => new Option(m.label,m.id)));
+}
+
+$("actor").onchange = async () => {
+  if (busy || !inArena()) return;
+  $("notice").hidden=true;
+  busy = true;
+  showMenu();
+  try { await loadActor(engine,collection.arena,$("actor").value); }
+  catch (error) { notify("Could not load opponent. " + error); }
+  finally { busy = false; showMenu(); }
+};
+$("arenaOpen").onclick = $("arenaStart").onclick = () => load("arena");
 $("load").onclick = () => { pause(); library.showModal(); };
 $("browse").onclick = () => $("file").click();
 $("close").onclick = () => library.close();
@@ -226,6 +267,7 @@ $("file").onchange = e => {
 $("home").onclick = () => {
   if (busy) return;
   pause();
+  if (inArena()) leaveArena();
   engine.station();
   map = "Relay Station";
   imported = false;
@@ -263,6 +305,10 @@ window.onkeydown = e => {
   if (e.ctrlKey && e.code === "KeyR") return;
   if (e.code === "KeyR" && !e.repeat) return reset();
   if (!playing) return;
+  if (mode === "duel" && inArena() && /^Digit[1-9]$/.test(e.code) && !e.repeat) {
+    const item = collection.arena.weapons[Number(e.code[5])-1];
+    if (item) armory.equip(item.id).catch(error=>notify(String(error)));
+  }
   if (mode !== "course" && armory.items.length && e.code === "KeyQ" && !e.repeat) {
     const select = $("weaponSelect");
     select.selectedIndex = (select.selectedIndex + 1) % select.length;
@@ -324,7 +370,7 @@ function controls() {
 try {
   await init();
   try {
-    engine = await Engine.start(canvas,location.search === "?webgl");
+    engine = await Engine.start(canvas,new URLSearchParams(location.search).has("webgl"));
   } catch (err) {
     console.warn("Retrying with a fresh WebGL canvas",err);
     const fresh = canvas.cloneNode();
@@ -336,6 +382,8 @@ try {
   armory = new Armory(engine,(model, sound) => {
     $("weapon").hidden = !!model;
     $("weaponSelect").value = model?.id ?? "";
+    engine.select_weapon(inArena() ? model?.id ?? "" : "");
+    for (const slot of $("inventory").children) slot.classList.toggle("selected",slot.dataset.id===model?.id);
     setShotSound(sound);
     if (playing) notify(model?.label ?? "Pulse rifle",900);
   });
@@ -348,6 +396,7 @@ try {
   document.body.classList.add("ready");
   busy = false;
   controls();
+  if (new URLSearchParams(location.search).has("openarena")) await load("arena");
   showMenu();
   sample = last = performance.now();
   requestAnimationFrame(frame);

@@ -198,3 +198,25 @@ kbd + kbd { margin-left: -5px; }
   .brand { display: none; }
   #modes button, #load, #home { padding: 0 4px; font-size: 11px; }
 }
+
+#arenaStart { pointer-events: auto; height: 54px; color: #ff955f; background: #101116eb; border-color: #ff753caa; }
+#arenaStart:hover, #arenaOpen:hover { color: #fff; background: #512817; }
+#arenaOpen { margin: 8px 0; width: 100%; justify-content: center; color: #ff955f; }
+#actor, #weaponSelect { width: 152px; }
+@media (max-width:780px) {
+  #arenaStart { height:46px; }
+}
+@media (max-height:490px) {
+  #options { position:static; width:100%; }
+  #actions { flex-direction:column; align-items:end; gap:6px; }
+  #options select { padding:4px; }
+}
+
+#inventory {
+  position:absolute; left:50%; bottom:16px; translate:-50% 0; z-index:1;
+  display:flex; gap:3px; padding:4px; background:#0b0c14d9; border-radius:6px;
+}
+#inventory span { color:#c9cbd4; border:1px solid transparent; padding:4px; border-radius:3px; font:bold 11px monospace; }
+#inventory canvas { display:inline-block; width:clamp(16px,2.3vw,32px); height:auto; vertical-align:middle; }
+#inventory .selected { color:white; background:#ff753c44; border-color:var(--orange); }
+@media (pointer:coarse), (max-width:560px) { #inventory {display:none;} }
