@@ -102,3 +102,78 @@ kbd + kbd { margin-left: -5px; }
   #expand { display: none; }
 }
 :fullscreen header, :fullscreen footer { display: none; }
+
+/* Mode switch and local map library */
+.brand { margin-right: 1.5vw; }
+#modes { display: flex; height: 100%; margin-right: auto; }
+#modes button { height: 100%; border: 0; border-radius: 0; background: none; color:#b5b6be; padding: 0 16px; }
+#modes button:hover { color: #fff; }
+#modes [aria-pressed=true] { box-shadow: inset 0 -3px var(--orange); color: #fff; }
+#library {
+  padding: clamp(20px,4vw,36px); width: min(460px,94vw); color:white;
+  border:1px solid #494652; border-radius:14px; background:#16171e;
+}
+#library::backdrop { background:#060611c9; }
+#library h2 { font: italic 800 29px Tomorrow,sans-serif; text-transform: uppercase; margin:0 0 18px; }
+#library h3, #library label { display: block; margin: 20px 0 6px; font-size: 15px; }
+#library p { font-size: 14px; line-height: 1.6; color:#cacbd4; }
+#library a, #fileStatus:not(:empty) { color: #ff9967; }
+#library .fine { font-size: 12px; color:#a2a3ae; }
+#close { position:absolute; top:12px; right:12px; border:0; font-size:22px; background:none; }
+#browse, #switch { background:var(--orange); color:#101116; justify-content:center; border:0; }
+#browse { width:100%; height:44px; margin:20px auto 12px; }
+#levels { border-bottom:1px solid #343443; padding-bottom:20px; }
+.row { display:flex; gap:8px; }
+#level { flex:1; min-width:0; border:1px solid #444651; background:#242530; border-radius:6px; padding:6px; }
+#fileStatus:not(:empty) { margin-top:12px; }
+
+/* Combat HUD */
+#battle, #damage { position:absolute; inset:0; pointer-events:none; }
+#weapon { position:absolute; left:51%; bottom:-3px; width:min(42%,76vh); height:min(43%,30vw); }
+#weapon img { width:100%; height:100%; }
+#weapon i {
+  position:absolute; width:45%; aspect-ratio:1; left:15.625%; top:17.1875%; translate:-50% -50%;
+  background:radial-gradient(closest-side,white 0% 8%,#59fbff 12%,#20dfff4f 38%,transparent 100%);
+  opacity:0;
+}
+#damage { box-shadow:inset 0 0 14vh #fc2e0c; opacity:0; }
+#radar { position:absolute; left:50%; top:50%; width:84px; height:84px; translate:-50% -50%; }
+#radar b { display:block; font-size:13px; text-align:center; color:var(--orange); text-shadow:0 1px 3px #000; }
+#vitals, #tally {
+  position:absolute; top:22px; padding:10px 16px; display:flex; align-items:center; gap:12px;
+  background:#10121adb; border-radius:6px; border:1px solid #ffffff3d; font:italic 800 24px/1 Tomorrow,sans-serif;
+}
+#vitals { left:24px; }
+#vitals span { color:#57f2f6; font-size:28px; }
+#tally { right:24px; }
+#wave { color:#ff955f; font:bold 13px monospace; }
+.battling #crosshair { width:20px; height:20px; background:radial-gradient(white 12%,transparent 15%); border:2px solid #fffd; outline:1px solid #0006; }
+#touch #fire { bottom:114px; background:#de4c18bb; }
+@media (max-width: 930px) {
+  .stats { display:none; }
+  .brand { margin-right:0; }
+  #modes button { padding:0 8px; font-size:13px; }
+}
+@media (max-width: 580px) {
+  header { gap:5px; padding:0 10px; }
+  #modes button { padding:0 6px; font-size:12px; }
+  .brand { font-size:0; }
+  .brand img { margin-right:0; }
+  #load svg { display:none; }
+  #vitals, #tally { font-size:17px; padding:7px; gap:6px; }
+  #vitals { left:10px; }
+  #tally { right:10px; }
+  #wave { font-size:10px; }
+  #weapon { left:51%; width:66%; height:25%; }
+}
+#actions { display: flex; flex-shrink: 0; align-items: center; gap: 12px; }
+#next { pointer-events: auto; height: 46px; }
+#intro > div:first-child { min-width: 0; }
+#intro { gap: 22px; }
+@media (min-width: 591px) and (max-width: 850px) {
+  #actions { flex-direction: column-reverse; align-items: end; }
+}
+@media (max-width: 380px) {
+  header { gap: 2px; padding: 0 6px; }
+  #modes button, #load, #home { padding: 0 5px; }
+}

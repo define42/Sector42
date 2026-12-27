@@ -12,18 +12,44 @@
 <body>
   <header>
     <div class="brand"><img src="mark.svg" alt="">SECTOR<span>42</span></div>
+    <nav id="modes" aria-label="Game mode">
+      <button id="course" aria-pressed="true">Time trial</button>
+      <button id="hunt" aria-pressed="false">Drone hunt</button>
+    </nav>
     <div class="stats"><span id="backend">Starting</span><span id="fps">— FPS</span></div>
     <button id="home" hidden>Demo</button>
-    <button id="load" disabled title="Open a local Quake BSP29 or PAK file">
-      <svg viewBox="0 0 24 24"><path d="M3 19V5a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 19h16l3-9H6z"/></svg>Load map
+    <button id="load" disabled title="Open Quake or LibreQuake maps">
+      <svg viewBox="0 0 24 24"><path d="M3 19V5a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 19h16l3-9H6z"/></svg>Maps
     </button>
-    <input id="file" type="file" accept=".pak,.bsp" hidden>
+    <input id="file" type="file" accept=".pak,.bsp,.zip,.lmp" multiple hidden>
     <button id="expand" title="Toggle fullscreen" aria-label="Toggle fullscreen">
       <svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
     </button>
   </header>
+  <dialog id="library" aria-labelledby="library-title">
+    <button id="close" aria-label="Close">×</button>
+    <h2 id="library-title">Map library</h2>
+    <div id="levels" hidden>
+      <label for="level">Selected level</label>
+      <div class="row"><select id="level"></select><button id="switch">Open</button></div>
+    </div>
+    <h3>Quake</h3>
+    <p>Select <strong>pak0.pak</strong> and <strong>pak1.pak</strong> together from your local id1 folder, or choose a single BSP.</p>
+    <h3>LibreQuake</h3>
+    <p>Choose your local PAKs or the <a rel="noopener noreferrer" target="_blank" href="https://github.com/lavenderdotpet/LibreQuake/releases">LibreQuake release</a> ZIP. Use <strong>full.zip</strong> for the most maps.</p>
+    <button id="browse">Choose files</button>
+    <p class="fine">Files stay in your browser. Play Sector42’s Drone Hunt or explore in free flight. Campaign scripts are not run.</p>
+    <p id="fileStatus" role="status"></p>
+  </dialog>
   <main>
     <canvas aria-label="First-person 3D viewport"></canvas>
+    <div id="battle" hidden>
+      <div id="weapon"><img src="pulse.svg" alt=""><i></i></div>
+      <div id="damage"></div>
+      <div id="radar"><b>▲</b></div>
+      <div id="vitals"><span>+</span><b id="hp">100</b></div>
+      <div id="tally"><span id="wave">WAVE 1 / 3</span><b id="kills">0 / 9</b></div>
+    </div>
     <div id="hud" hidden>
       <span id="counter"><svg viewBox="0 0 20 24"><path fill="#94ffff" d="M10 0 19 12 10 24 1 12Z"/><path fill="#03bdda" d="m10 24 9-12-9 3-9-3Z"/><path fill="#32e7f2" d="m10 0 9 12-9 3Z"/></svg><b id="score">0</b> / 3</span>
       <span id="timer">00:00.00</span>
@@ -36,21 +62,26 @@
         <h1>Relay Station</h1>
         <p id="objective">Collect all 3 energy cores as fast as you can.</p>
       </div>
-      <button id="play" disabled>
-        <svg viewBox="0 0 20 20"><path d="M4 2v16l13-8Z" fill="currentColor"/></svg>
-        <span id="action">Loading</span>
-      </button>
+      <div id="actions">
+        <button id="next" hidden>Next map</button>
+        <button id="play" disabled>
+          <svg viewBox="0 0 20 20"><path d="M4 2v16l13-8Z" fill="currentColor"/></svg>
+          <span id="action">Loading</span>
+        </button>
+      </div>
     </section>
     <div id="touch" hidden>
       <div id="stick"><i></i></div>
       <button id="pause" aria-label="Pause">Ⅱ</button>
+      <button id="fire" hidden>Fire</button>
       <button id="jump">Jump</button>
     </div>
-    <div id="drop" hidden>Drop a .bsp or .pak file</div>
+    <div id="drop" hidden>Drop BSP, PAK or ZIP files</div>
   </main>
   <footer>
     <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>
     <span><svg viewBox="0 0 20 24"><rect x="3" y="1" width="14" height="22" rx="7"/><path d="M10 6v3"/></svg> Look</span>
+    <span id="fireHint" hidden><kbd>F</kbd> Fire</span>
     <span><kbd>Space</kbd><abbr id="jumptext">Jump</abbr></span>
     <span><kbd>Shift</kbd> Sprint</span>
     <span><kbd>R</kbd> Restart</span>

@@ -4,7 +4,9 @@ A Rust and WebAssembly first-person engine for the browser. The client uses
 `wgpu` with WebGPU and a WebGL 2 fallback. **Relay Station** is a short
 single-player time trial built into the engine. Cross the bridge, pass through
 the gate and find all three floating energy cores. The station, surface
-textures and sky are generated locally.
+textures and sky are generated locally. Select **Drone hunt** to fight three
+waves of flying sentries here, or use **Maps** to play on local Quake or
+LibreQuake levels.
 
 ![Relay Station at dusk with an energy core above the bridge](docs/relay-station.jpg)
 
@@ -37,26 +39,50 @@ development server binding.
 | Move | W A S D |
 | Look | Mouse, drag or arrow keys |
 | Sprint | Hold left Shift |
-| Jump | Space |
+| Jump or swim up | Space |
+| Fire pulse rifle | Hold left mouse button or F |
 | Restart | R |
 | Pause | Esc |
-| Rise or descend in a local map | Space or left Ctrl |
+| Rise or descend in free flight | Space or left Ctrl |
 
 On touchscreens use the left stick to move and drag the view to turn.
 
-## Local map viewer
+## Play on Quake and LibreQuake maps
 
-Select **Load map** or drop a Quake BSP29 file or PACK archive onto the
-viewport. Files stay in the browser. The importer looks for a player start
-and prefers `maps/start.bsp` in an archive. Click **Demo** to return.
+1. Open **Maps → Choose files** or drag files onto the viewport. The browser
+   reads them locally and keeps the selected library until you reload.
+   - **Quake** — select your local `id1/pak0.pak` and `id1/pak1.pak` together.
+     A single PAK or BSP also works. A companion PAK supplies the palette
+     when another archive only contains levels.
+   - **LibreQuake** — choose a local [release ZIP](https://github.com/lavenderdotpet/LibreQuake/releases)
+     or the extracted files. ZIP import reads only PAKs, BSPs and palette files.
+2. Select **Start hunt**. The orange pointer tracks the nearest drone. Use cover
+   when a drone flashes red. Three hits bring one down. Survive all nine.
+3. After victory, **Next map** advances through the library. Press Esc and open
+   **Maps** to select a different level at any time. Choose **Free flight**
+   to inspect the world, or **Demo** to return to Relay Station.
 
-This first viewer supports free flight through static world geometry. It
-triangulates faces, applies repeating texture coordinates and reads embedded
-indexed textures. With no `gfx/palette.lmp` in the archive, indices display
-as grayscale. The client accepts files up to 96 MiB and up to 256 texture
-layers, sampled at 128 × 128. It uses simple directional shading. BSP
-collision, lightmaps, animated entities and game scripts are outside this
-version. Build GRP/MAP and DOOM WAD are not supported yet.
+Sector42 provides its own game rules, weapon, enemies and sound effects.
+It reads static BSP world geometry, baked lighting, player collision hulls
+and spawn markers. Campaign scripts, original actors, moving brush models,
+doors, teleporters and multiplayer are outside this mode. Some areas that
+depend on scripts can only be reached in free flight. Maps without collision
+hulls open in free flight only.
+
+### Import and test details
+
+- BSP29 and modern BSP2, with up to 256 texture layers sampled at 128 × 128.
+  Include `palette.lmp` or a PAK containing `gfx/palette.lmp` for the intended
+  colors. Otherwise the client uses Sector42's own color ramps.
+- ZIP32 with stored or deflate compression. The library accepts up to 256
+  matching files, 192 MiB per file and 320 MiB total after extraction.
+- Tested against the 52 standalone BSPs in LibreQuake v0.09-beta's server
+  package. No game archives are included. To run the optional movement and
+  automated combat test on a directory of playable BSPs, use
+
+```sh
+SECTOR42_MAPS=/absolute/path/to/maps cargo test -p sector42-client local_map_walkthrough -- --ignored --nocapture
+```
 
 ## Docker
 

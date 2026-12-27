@@ -1,4 +1,4 @@
-//! Parse only the world title and player starts. Entities and scripts never run.
+//! Extract the world title, player start and point markers. Entities and scripts never run.
 
 fn token<'a>(input: &mut &'a str) -> Result<&'a str, String> {
     loop {
@@ -33,13 +33,28 @@ fn number(text: &str) -> Result<f32, String> {
         .ok_or_else(|| "Invalid player start".to_string())
 }
 
-pub(super) fn read(bytes: &[u8], mut name: String) -> Result<(String, [f32; 3], f32), String> {
+fn position(origin: &str) -> Result<[f32; 3], String> {
+    let mut coords = origin.split_whitespace();
+    let mut coord = || number(coords.next().unwrap_or(""));
+    Ok([coord()?, coord()?, coord()?])
+}
+
+pub(super) struct Metadata {
+    pub name: String,
+    pub spawn: [f32; 3],
+    pub yaw: f32,
+    pub markers: Vec<[f32; 3]>,
+}
+
+pub(super) fn read(bytes: &[u8], mut name: String) -> Result<Metadata, String> {
     if bytes.len() > 4 * 1024 * 1024 {
         return Err("Entity list too large".into());
     }
     let text = String::from_utf8_lossy(bytes);
     let mut input = text.trim_end_matches('\0');
+    let mut markers = Vec::new();
     let mut player = None;
+    let mut primary = false;
     loop {
         match token(&mut input)? {
             "" => break,
@@ -67,17 +82,28 @@ pub(super) fn read(bytes: &[u8], mut name: String) -> Result<(String, [f32; 3], 
         if class == "worldspawn" && !title.trim().is_empty() {
             name = title.trim().chars().take(80).collect();
         }
-        if class == "info_player_start"
-            || (player.is_none() && matches!(class, "info_player_deathmatch" | "info_player_coop"))
-        {
+        let start = class == "info_player_start";
+        let alternate = matches!(class, "info_player_deathmatch" | "info_player_coop");
+        if (!primary && start) || (player.is_none() && alternate) {
             player = Some((origin, yaw));
-            if class == "info_player_start" {
-                break;
-            }
+            primary = start;
+        }
+        if markers.len() < 4096
+            && (start
+                || alternate
+                || class.starts_with("monster_")
+                || class.starts_with("item_")
+                || class.starts_with("weapon_"))
+            && let Ok(pos) = position(origin)
+        {
+            markers.push(pos);
         }
     }
     let (origin, yaw) = player.ok_or("No player start in this map")?;
-    let mut coords = origin.split_whitespace();
-    let mut coord = || number(coords.next().unwrap_or(""));
-    Ok((name, [coord()?, coord()?, coord()?], number(yaw)?))
+    Ok(Metadata {
+        name,
+        spawn: position(origin)?,
+        yaw: number(yaw.trim())?,
+        markers,
+    })
 }
