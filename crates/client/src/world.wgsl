@@ -87,6 +87,24 @@ fn pickup_vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
     return Pixel(camera.view_proj * vec4f(p,1.),uv,color,vec3f(material.xy,-14.),p,light_uv);
 }
 
+fn weapon_effect(v:Pixel,texel:vec4f,code:f32) -> vec4f {
+// Skip the additive glass overlay so the coil underneath stays visible.
+    let effect = round(code);
+    if effect==4. || (effect==2. && texel.a<0.5) { discard; }
+    if effect==3. {
+        let scroll=vec2f(camera.eye_time.w,0.);
+        let coil=textureSampleLevel(tiles,point_sampler,v.uv-scroll,i32(v.material.x+0.5),0.);
+        let spark=textureSampleLevel(tiles,point_sampler,v.uv-scroll*2.,i32(v.material.x+0.5),0.);
+        return output_color(vec3f(0.13,0.68,1.)*(0.5+coil.r+spark.r));
+    }
+    if effect==5. {
+        if texel.r<0.15 { discard; }
+        return output_color(texel.rgb*1.6);
+    }
+    let tube=textureSampleLevel(tiles,point_sampler,v.uv-vec2f(0.04*camera.eye_time.w,0.),i32(v.material.x+0.5),0.);
+    return output_color(tube.rgb*1.35+vec3f(0.,0.16,0.12));
+}
+
 const mist = vec3f(0.87,0.42,0.48);
 
 @fragment
@@ -94,7 +112,11 @@ fn pixel(v:Pixel) -> @location(0) vec4f {
     let p = v.world;
     let offset = p-camera.eye_time.xyz;
     let dist = length(offset);
-    let texel = textureSample(tiles, point_sampler, v.uv, i32(v.material.x+0.5)).rgb;
+    let sample_color = textureSample(tiles, point_sampler, v.uv, i32(v.material.x+0.5));
+    let texel=sample_color.rgb;
+    if (v.material.z == -14. || v.material.z == -5.) && v.material.y>1.5 {
+        return weapon_effect(v,sample_color,v.material.y);
+    }
     if v.material.z == -14. {return output_color((texel*1.25+vec3f(0.44))*v.color);}
     if v.material.z == -5. {return output_color(texel*v.color + vec3f(0.08,0.03,0.025));}
     if v.material.z < 0. {return output_color(v.color);}
@@ -137,6 +159,13 @@ fn weapon_vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
     let m = camera.view_proj;
     let aspect = length(vec3f(m[0].y,m[1].y,m[2].y)) / length(vec3f(m[0].x,m[1].x,m[2].x));
     let flash = clamp(camera.flags.w,0.,1.);
+    if material.z>0. {
+        let depth=pos.z-flash*0.9;
+        let y=pos.y+0.07*sin(camera.eye_time.w*2.7)+flash*pos.z*0.034;
+        let fit=min(1.,aspect/1.35);
+        let xy=vec2f((pos.x+1.6-depth*0.055)/aspect,y)*1.52*fit-vec2f(0.,0.9*(1.-fit)*depth);
+        return Pixel(vec4f(xy,depth-1.,depth),uv,color,material,pos,vec2f(0.));
+    }
     let pitch = 0.055 + flash*0.092;
     let vertical = pos.y*cos(pitch) + pos.z*sin(pitch);
     let forward = pos.z*cos(pitch) - pos.y*sin(pitch);
@@ -155,6 +184,7 @@ fn weapon_vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
 @fragment
 fn weapon_pixel(v:Pixel) -> @location(0) vec4f {
     let texel = textureSample(tiles,point_sampler,v.uv,i32(v.material.x+0.5));
+    if v.material.z>1.5 {return weapon_effect(v,texel,v.material.z);}
     let front = v.material.y;
     let light = vec3f(0.98,1.,1.09)*v.color + vec3f(0.08,0.055,0.04);
     let flare = min(1.,camera.flags.w)*(0.12 + 1.65*front*front*front);

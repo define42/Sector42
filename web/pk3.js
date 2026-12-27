@@ -8,7 +8,7 @@ const mapPath = /^maps\/[^/]+\.bsp$/i;
 const aasPath = /^maps\/[^/]+\.aas$/i;
 const materials = /^scripts\/[^/]+\.shader$/i;
 const imageType = /\.(tga|jpe?g|png)$/i;
-const weaponPath = /^models\/weapons2?\/([a-z0-9][a-z0-9_-]{0,62})\/\1(_barrel)?\.md3$/i;
+const weaponPath = /^models\/weapons2?\/([a-z0-9][a-z0-9_-]{0,62})\/\1(_barrel|_hand)?\.md3$/i;
 const weaponSound = /^sound\/weapons\/[a-z0-9_-]+\/[a-z0-9_-]+\.wav$/i;
 const unpack = async entry => new Uint8Array(await (await extract(entry)).arrayBuffer());
 
@@ -43,7 +43,7 @@ export async function indexPk3(files) {
   }
   let shaders;
   async function tiles(names, side = 128) {
-    if (![128,256].includes(side)) throw Error("Invalid tile size");
+    if (![128,256,512].includes(side) || (side===512 && names.length>64)) throw Error("Invalid tile size");
     const tileSize = side * side * 4;
     if (names.length > 256) throw Error("Too many textures.");
     shaders ??= await readMaterials(entries);
@@ -115,6 +115,7 @@ function weaponIndex(entries) {
       id, label,
       bytes: () => modelBytes(entry),
       barrel: () => modelBytes(barrel),
+      hand: () => modelBytes(entries.get(path.slice(0,-4)+"_hand.md3")),
       async sound() {
         if (!sound || sound.size > MiB) return new Uint8Array();
         const wav = await unpack(sound);

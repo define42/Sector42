@@ -117,7 +117,10 @@ This custom catalog starts empty and is separate from the arena pack.
 
 For custom packs, use `models/weapons2/<id>/<id>.md3` or
 `models/weapons/<id>/<id>.md3`. The loader displays the first frame and
-can mount an optional `<id>_barrel.md3` on `tag_barrel`. Place referenced
+can mount an optional `<id>_barrel.md3` on `tag_barrel`. The first-person
+view uses the `tag_weapon` transform from `<id>_hand.md3` when supplied.
+Five included guns use individually tuned offsets. Other custom models
+fall back to automatic framing. Place referenced
 images alongside the model and keep optional PCM firing sounds under
 `sound/weapons/<id>/fire.wav` (maximum four seconds and 1 MiB). Custom packs do not define new gameplay rules.
 
