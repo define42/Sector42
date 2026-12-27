@@ -33,7 +33,19 @@ fn vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
     @location(2) color: vec3f, @location(3) material: vec3f, @location(4) light_uv: vec2f) -> Pixel {
     var p = pos;
     var tint = color;
-    if material.z < 0. {
+    if material.z == -4. {
+        let rival = camera.cores[0];
+        let motion = camera.cores[1];
+        let to_eye = camera.eye_time.xyz - rival.xyz;
+        let f = normalize(vec3f(to_eye.x+0.00001,0.,to_eye.z));
+        let right = vec3f(f.z,0.,-f.x);
+        let swing = sin(motion.x) * sign(pos.x) * max(0.,-pos.y-0.82);
+        let lift = max(swing,0.)*0.25;
+        p = rival.xyz + right*pos.x + vec3f(0.,pos.y+lift,0.) + f*(pos.z+swing*0.45);
+        tint += vec3f(0.9,0.5,0.31)*motion.z*7.;
+        if pos.z>0.8 {tint += vec3f(1.,0.94,0.65)*motion.y*9.;}
+        if camera.flags.z != 2. || rival.w == 0. { p=vec3f(0.); }
+    } else if material.z < 0. {
         let drone = camera.cores[u32(-material.z)-1u];
         let to_eye = camera.eye_time.xyz - drone.xyz;
         let f = normalize(vec3f(to_eye.x+0.00001,0.,to_eye.z));
@@ -41,12 +53,12 @@ fn vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
         p = drone.xyz + right*pos.x + vec3f(0.,pos.y,0.) + f*pos.z;
         if drone.w > 2.5 { tint = vec3f(0.9,1.,1.); }
         else if drone.w > 1.5 { tint += vec3f(0.85,0.12,0.02); }
-        if camera.flags.z == 0. || drone.w == 0. { p = vec3f(0.); }
+        if camera.flags.z != 1. || drone.w == 0. { p = vec3f(0.); }
     } else if material.z > 0. {
         let core = camera.cores[u32(material.z)-1u];
         let t = camera.eye_time.w * 1.8;
         let xz = mat2x2f(cos(t),sin(t),-sin(t),cos(t)) * pos.xz;
-        p = core.xyz + vec3f(xz.x,pos.y+sin(t*1.6)*0.1,xz.y)*core.w*(1.-camera.flags.z);
+        p = core.xyz + vec3f(xz.x,pos.y+sin(t*1.6)*0.1,xz.y)*core.w*(1.-min(1.,camera.flags.z));
     }
     return Pixel(camera.view_proj * vec4f(p,1.),uv,tint,material,p,light_uv);
 }
@@ -62,7 +74,8 @@ fn pixel(v:Pixel) -> @location(0) vec4f {
     if v.material.z < 0. {return output_color(v.color);}
     var c = v.color * texel;
     if camera.flags.x > 0.5 {
-        let light = textureSampleLevel(atlas,linear_sampler,v.light_uv/vec2f(textureDimensions(atlas)),0.).r;
+        let sample_rgb = textureSampleLevel(atlas,linear_sampler,v.light_uv/vec2f(textureDimensions(atlas)),0.).rgb;
+        let light = select(sample_rgb.rrr, sample_rgb,camera.flags.x>1.5);
         c *= vec3f(0.33,0.36,0.48) + vec3f(1.05,1.,0.88)*sqrt(light);
         c = mix(c,vec3f(0.075,0.092,0.16),smoothstep(8.,85.,dist)*0.77);
     }
@@ -76,7 +89,7 @@ fn pixel(v:Pixel) -> @location(0) vec4f {
         let strip = max(0.,1.-path*1.65) * max(0.,1.-abs(p.y)*3.);
         if p.z > -3. && p.z < 12.5 { c += vec3f(0.34,0.116,0.038)*strip*strip; }
         c = mix(fog,c,falloff);
-        for (var i=0u;i<3u;i++) {
+        for (var i=0u;i<3u && camera.flags.z<1.5;i++) {
             let core = camera.cores[i];
             let to_core = core.xyz-camera.eye_time.xyz;
             let near = clamp(dot(to_core,offset/dist),0.,dist);
@@ -84,7 +97,7 @@ fn pixel(v:Pixel) -> @location(0) vec4f {
             let halo = max(0.,1.-d*0.68);
             c += mix(vec3f(0.0,0.45,0.67),vec3f(0.66,0.08,0.01),camera.flags.z)*halo*halo*halo*core.w;
             let pool = max(0.,1.-distance(p,core.xyz-vec3f(0.,1.28,0.))*0.56);
-            c += vec3f(0.0,0.43,0.61)*pool*pool*core.w*(1.-camera.flags.z);
+            c += vec3f(0.0,0.43,0.61)*pool*pool*core.w*(1.-min(1.,camera.flags.z));
         }
     }
     return output_color(c);

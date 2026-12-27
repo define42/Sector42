@@ -22,11 +22,12 @@ function pulse(type, from, to, duration, volume) {
   oscillator.stop(start + duration);
 }
 
-export function refresh(engine) {
+export function refresh(engine,duel) {
   const events = engine.events();
   const kills = engine.kills();
-  $("kills").textContent = kills + " / 9";
-  $("wave").textContent = "WAVE " + Math.min(3, 1 + Math.floor(kills / 3)) + " / 3";
+  $("kills").textContent = duel ? kills + " – " + engine.rival_points() : kills + " / 9";
+  $("wave").textContent = duel ? "BOT " + engine.rival_health() + " HP" :
+    "WAVE " + Math.min(3, 1 + Math.floor(kills / 3)) + " / 3";
   $("hp").textContent = engine.health();
   const angle = engine.bearing();
   $("radar").hidden = !Number.isFinite(angle);
@@ -44,5 +45,10 @@ export function refresh(engine) {
   if (events & 8) {
     $("damage").animate([{opacity:0.87},{opacity:0}],420);
     pulse("square",104,40,0.25,0.07);
+  }
+  if (duel) {
+    if (events & 64) pulse("triangle",380,68,0.21,0.16);
+    if (events & 4) return "You scored";
+    if (events & 32) return "Bot scored · Respawning";
   }
 }

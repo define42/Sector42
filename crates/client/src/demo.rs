@@ -54,6 +54,7 @@ pub fn station() -> Scene {
         yaw: 0.,
         name: "Relay Station".into(),
         imported: false,
+        ibsp: false,
         hulls: None,
         markers: vec![],
     };

@@ -7,6 +7,7 @@ mod renderer;
 
 mod combat;
 mod demo;
+mod duel;
 mod scene;
 mod simulation;
 mod textures;

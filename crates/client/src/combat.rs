@@ -16,7 +16,7 @@ pub struct Arena<'a> {
 
 impl Arena<'_> {
     // Fraction of the segment that is unobstructed.
-    fn cast(&self, a: Vec3, b: Vec3) -> f32 {
+    pub(crate) fn cast(&self, a: Vec3, b: Vec3) -> f32 {
         if let Some(h) = self.hulls {
             let tr = h.trace(false, raw(a), raw(b));
             return if tr.start_solid { 0. } else { tr.fraction };
@@ -281,7 +281,7 @@ pub fn meshes(vertices: &mut Vec<crate::scene::Vertex>) {
     let armor = vec3(0.24, 0.30, 0.42);
     let orange = vec3(1., 0.38, 0.055);
     let light = vec3(0.85, 0.95, 1.);
-    for slot in 1..=3 {
+    for slot in 1..=4 {
         let mut part = |p: Vec3, size: Vec3, c: Vec3, eye: bool| {
             let h = size * 0.5;
             for n in [Vec3::X, Vec3::Y, Vec3::Z] {
@@ -312,6 +312,82 @@ pub fn meshes(vertices: &mut Vec<crate::scene::Vertex>) {
                 }
             }
         };
+        if slot == 4 {
+            // The duel bot's origin is the centre of its visor.
+            let red = vec3(1., 0.12, 0.07);
+            let black = armor * 0.42;
+            let white = vec3(0.9, 0.9, 0.84);
+            part(vec3(0., -0.58, 0.), vec3(0.54, 0.63, 0.32), black, false);
+            part(vec3(0., -0.44, 0.075), vec3(0.6, 0.32, 0.33), red, false);
+            part(
+                vec3(0., -0.34, 0.255),
+                vec3(0.34, 0.065, 0.025),
+                light,
+                true,
+            );
+            part(vec3(0., -0.03, 0.), vec3(0.43, 0.43, 0.41), black, false);
+            part(vec3(0., 0.12, 0.), vec3(0.51, 0.19, 0.46), red, false);
+            part(
+                vec3(0., 0., 0.21),
+                vec3(0.37, 0.095, 0.047),
+                vec3(1., 0.74, 0.23),
+                true,
+            );
+            part(vec3(0., -0.14, 0.2), vec3(0.19, 0.14, 0.085), armor, false);
+            part(vec3(0., -0.7, 0.21), vec3(0.5, 0.11, 0.08), white, false);
+            for s in [-1., 1.] {
+                part(vec3(s * 0.4, -0.43, 0.), vec3(0.24, 0.32, 0.39), red, false);
+                part(
+                    vec3(s * 0.4, -0.63, 0.06),
+                    vec3(0.18, 0.29, 0.26),
+                    armor,
+                    false,
+                );
+                part(
+                    vec3(s * 0.35, -0.56, 0.29),
+                    vec3(0.2, 0.21, 0.36),
+                    black,
+                    false,
+                );
+                part(
+                    vec3(s * 0.18, -1., 0.),
+                    vec3(0.24, 0.42, 0.29),
+                    armor,
+                    false,
+                );
+                part(
+                    vec3(s * 0.18, -1.30, 0.),
+                    vec3(0.23, 0.31, 0.26),
+                    black,
+                    false,
+                );
+                part(
+                    vec3(s * 0.18, -1.18, 0.14),
+                    vec3(0.23, 0.22, 0.1),
+                    red,
+                    false,
+                );
+                part(
+                    vec3(s * 0.18, -1.48, 0.04),
+                    vec3(0.26, 0.17, 0.35),
+                    black,
+                    false,
+                );
+            }
+            part(
+                vec3(-0.2, -0.46, 0.52),
+                vec3(0.21, 0.24, 0.65),
+                armor,
+                false,
+            );
+            part(
+                vec3(-0.2, -0.46, 0.86),
+                vec3(0.15, 0.15, 0.08),
+                orange,
+                true,
+            );
+            continue;
+        }
         part(Vec3::ZERO, vec3(0.72, 0.52, 0.56), armor, false);
         part(vec3(0., 0.26, 0.), vec3(0.55, 0.12, 0.49), orange, false);
         part(

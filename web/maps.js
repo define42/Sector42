@@ -1,14 +1,16 @@
 import { Engine } from "./pkg/sector42_client.js";
 import { expand } from "./archive.js";
+import { indexPk3 } from "./pk3.js";
 
 const $ = id => document.getElementById(id);
 const bytes = async file => new Uint8Array(await file.arrayBuffer());
 
 // Keep File handles, never duplicate a collection of PAKs in WASM memory.
 export async function inspect(files) {
-  const levels = [];
+  const pk3 = await indexPk3(files.filter(f => /\.pk3$/i.test(f.name)));
+  const levels = pk3.levels;
   let palette = new Uint8Array();
-  let issue = "Select a PAK, BSP or ZIP containing a playable map.";
+  let issue = "Select a PK3, PAK, BSP or ZIP containing a playable map.";
   for (const file of await expand(files)) {
     const data = await bytes(file);
     if (/^palette\.lmp$/i.test(file.name)) {
@@ -16,6 +18,10 @@ export async function inspect(files) {
       continue;
     }
     const pak = /\.pak$/i.test(file.name);
+    if (!pak && String.fromCharCode(...data.subarray(0,4)) === "IBSP") {
+      levels.push({label:file.name,bytes:() => bytes(file)});
+      continue;
+    }
     if (pak && !palette.length) palette = Engine.palette(data);
     let ids;
     try {
@@ -29,17 +35,30 @@ export async function inspect(files) {
     }
   }
   if (!levels.length) throw Error(issue);
-  levels.sort((a,b) => Number(b.id==="start")-Number(a.id==="start") || a.label.localeCompare(b.label, "en", {numeric:true}));
-  return {levels, palette: palette.length ? palette : stationPalette()};
+  const first = level => Number(level.id === "start" || /^oa_minia\b/i.test(level.label));
+  levels.sort((a,b) => first(b)-first(a) || a.label.localeCompare(b.label, "en", {numeric:true}));
+  return {levels, tiles:pk3.tiles, palette:palette.length ? palette : stationPalette()};
 }
 
 export async function openLevel(engine, collection, index) {
-  const {file,id} = collection.levels[index];
-  const name = engine.load(await bytes(file), id, collection.palette);
+  const level = collection.levels[index];
+  let name;
+  if (level.bytes) {
+    const names = engine.prepare_ibsp(await level.bytes());
+    try {
+      name = engine.install_ibsp(await collection.tiles(names));
+    } finally {
+      engine.discard_ibsp();
+    }
+    if (name === "IBSP46") name = level.label.split(" · ")[0];
+  } else {
+    name = engine.load(await bytes(level.file), level.id, collection.palette);
+    if (name === "BSP29" || name === "BSP2") name = level.file.name;
+  }
   $("level").replaceChildren(...collection.levels.map(({label},i) => new Option(label,i)));
   $("level").value = index;
   $("levels").hidden = false;
-  return (name === "BSP29" || name === "BSP2" ? file.name : name).slice(0,48);
+  return name.slice(0,48);
 }
 
 // A standalone BSP stores palette indices only. Use original color ramps

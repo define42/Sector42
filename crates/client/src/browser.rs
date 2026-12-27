@@ -6,6 +6,7 @@ use web_sys::HtmlCanvasElement;
 pub struct Engine {
     gpu: Renderer,
     sim: Simulation,
+    pending: Option<sector42_bsp::ibsp::Level>,
 }
 
 #[wasm_bindgen]
@@ -17,6 +18,7 @@ impl Engine {
         Ok(Self {
             gpu,
             sim: Simulation::new(scene),
+            pending: None,
         })
     }
     pub fn backend(&self) -> String {
@@ -35,6 +37,27 @@ impl Engine {
         self.sim = Simulation::new(scene);
         Ok(name)
     }
+    // Decode the map once, then let the browser read only referenced tiles.
+    pub fn prepare_ibsp(&mut self, bytes: &[u8]) -> Result<Vec<String>, JsValue> {
+        self.pending = None;
+        let level = sector42_bsp::ibsp::load(bytes)?;
+        if level.materials.len() > crate::scene::MAX_LAYERS {
+            return Err("Arena exceeds 256 material slots".into());
+        }
+        let names = level.materials.clone();
+        self.pending = Some(level);
+        Ok(names)
+    }
+    pub fn discard_ibsp(&mut self) {
+        self.pending = None;
+    }
+    pub fn install_ibsp(&mut self, tiles: Vec<u8>) -> Result<String, JsValue> {
+        let scene = Scene::from_ibsp(self.pending.take().ok_or("No pending arena")?, tiles)?;
+        let name = scene.name.clone();
+        self.gpu.replace(&scene);
+        self.sim = Simulation::new(scene);
+        Ok(name)
+    }
     pub fn can_hunt(&self) -> bool {
         self.sim.can_hunt()
     }
@@ -43,18 +66,35 @@ impl Engine {
         self.gpu.replace(&scene);
         self.sim = Simulation::new(scene);
     }
-    pub fn restart(&mut self, hunt: bool) {
-        self.sim.hunting = hunt && self.sim.can_hunt();
+    pub fn restart(&mut self, hunt: bool, duel: bool, difficulty: u8) {
+        self.sim.hunting = (hunt || duel) && self.sim.can_hunt();
+        self.sim.difficulty = difficulty;
+        self.sim.duel = (duel && self.sim.hunting).then(|| crate::duel::Duel::new(difficulty));
         self.sim.restart();
     }
     pub fn health(&self) -> u8 {
-        self.sim.hunt.health
+        self.sim
+            .duel
+            .as_ref()
+            .map_or(self.sim.hunt.health, |d| d.health)
     }
     pub fn kills(&self) -> u8 {
-        self.sim.hunt.kills
+        self.sim
+            .duel
+            .as_ref()
+            .map_or(self.sim.hunt.kills, |d| d.points)
+    }
+    pub fn rival_points(&self) -> u8 {
+        self.sim.duel.as_ref().map_or(0, |d| d.rival_points)
+    }
+    pub fn rival_health(&self) -> u8 {
+        self.sim.duel.as_ref().map_or(0, |d| d.rival_health)
     }
     pub fn events(&self) -> u8 {
-        self.sim.hunt.events
+        self.sim
+            .duel
+            .as_ref()
+            .map_or(self.sim.hunt.events, |d| d.events)
     }
     pub fn bearing(&self) -> f32 {
         self.sim.bearing()

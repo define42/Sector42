@@ -15,13 +15,14 @@
     <nav id="modes" aria-label="Game mode">
       <button id="course" aria-pressed="true">Time trial</button>
       <button id="hunt" aria-pressed="false">Drone hunt</button>
+      <button id="duel" aria-pressed="false">Bot duel</button>
     </nav>
     <div class="stats"><span id="backend">Starting</span><span id="fps">— FPS</span></div>
     <button id="home" hidden>Demo</button>
-    <button id="load" disabled title="Open Quake or LibreQuake maps">
+    <button id="load" disabled title="Open OpenArena, Quake or LibreQuake maps">
       <svg viewBox="0 0 24 24"><path d="M3 19V5a1 1 0 0 1 1-1h5l2 3h8a1 1 0 0 1 1 1v2M3 19h16l3-9H6z"/></svg>Maps
     </button>
-    <input id="file" type="file" accept=".pak,.bsp,.zip,.lmp" multiple hidden>
+    <input id="file" type="file" accept=".pk3,.pak,.bsp,.zip,.lmp" multiple hidden>
     <button id="expand" title="Toggle fullscreen" aria-label="Toggle fullscreen">
       <svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
     </button>
@@ -33,12 +34,14 @@
       <label for="level">Selected level</label>
       <div class="row"><select id="level"></select><button id="switch">Open</button></div>
     </div>
+    <h3>OpenArena</h3>
+    <p>Select the <strong>PK3</strong> files together from your <strong>baseoa</strong> folder. Include maps and textures. A standalone BSP also works with fallback textures.</p>
     <h3>Quake</h3>
     <p>Select <strong>pak0.pak</strong> and <strong>pak1.pak</strong> together from your local id1 folder, or choose a single BSP.</p>
     <h3>LibreQuake</h3>
     <p>Choose your local PAKs or the <a rel="noopener noreferrer" target="_blank" href="https://github.com/lavenderdotpet/LibreQuake/releases">LibreQuake release</a> ZIP. Use <strong>full.zip</strong> for the most maps.</p>
     <button id="browse">Choose files</button>
-    <p class="fine">Files stay in your browser. Play Sector42’s Drone Hunt or explore in free flight. Campaign scripts are not run.</p>
+    <p class="fine">Files stay in your browser. Play Sector42’s Bot duel, Drone hunt or Free flight. Campaign scripts are not run.</p>
     <p id="fileStatus" role="status"></p>
   </dialog>
   <main>
@@ -63,6 +66,15 @@
         <p id="objective">Collect all 3 energy cores as fast as you can.</p>
       </div>
       <div id="actions">
+        <label id="skill" hidden>Bot skill
+          <select id="difficulty">
+            <option value="1">1 · Rookie</option>
+            <option value="2">2 · Scout</option>
+            <option value="3" selected>3 · Regular</option>
+            <option value="4">4 · Veteran</option>
+            <option value="5">5 · Expert</option>
+          </select>
+        </label>
         <button id="next" hidden>Next map</button>
         <button id="play" disabled>
           <svg viewBox="0 0 20 20"><path d="M4 2v16l13-8Z" fill="currentColor"/></svg>
@@ -76,7 +88,7 @@
       <button id="fire" hidden>Fire</button>
       <button id="jump">Jump</button>
     </div>
-    <div id="drop" hidden>Drop BSP, PAK or ZIP files</div>
+    <div id="drop" hidden>Drop PK3, BSP, PAK or ZIP files</div>
   </main>
   <footer>
     <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>

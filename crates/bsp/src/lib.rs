@@ -4,6 +4,7 @@
 
 mod collision;
 mod entities;
+pub mod ibsp;
 mod lightmap;
 mod texture;
 

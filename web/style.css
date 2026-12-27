@@ -149,12 +149,12 @@ kbd + kbd { margin-left: -5px; }
 #wave { color:#ff955f; font:bold 13px monospace; }
 .battling #crosshair { width:20px; height:20px; background:radial-gradient(white 12%,transparent 15%); border:2px solid #fffd; outline:1px solid #0006; }
 #touch #fire { bottom:114px; background:#de4c18bb; }
-@media (max-width: 930px) {
+@media (max-width: 1040px) {
   .stats { display:none; }
   .brand { margin-right:0; }
   #modes button { padding:0 8px; font-size:13px; }
 }
-@media (max-width: 580px) {
+@media (max-width: 675px) {
   header { gap:5px; padding:0 10px; }
   #modes button { padding:0 6px; font-size:12px; }
   .brand { font-size:0; }
@@ -166,14 +166,31 @@ kbd + kbd { margin-left: -5px; }
   #wave { font-size:10px; }
   #weapon { left:51%; width:66%; height:25%; }
 }
-#actions { display: flex; flex-shrink: 0; align-items: center; gap: 12px; }
+#actions { display: flex; flex-shrink: 0; align-items: center; gap: 12px; position: relative; }
+#skill {
+  display: flex; align-items: center; justify-content: end; gap: 10px;
+  position: absolute; bottom: calc(100% + 12px); right: 0; width: max-content;
+  color: #efeff5; font: bold 13px monospace; text-shadow: 0 1px 3px #000;
+}
+#difficulty {
+  font: bold 14px Arial,sans-serif; padding: 8px; border-radius: 6px; border: 1px solid #ffffff50;
+  background: #161720e6; pointer-events: auto; cursor: pointer; color: #fff;
+}
 #next { pointer-events: auto; height: 46px; }
 #intro > div:first-child { min-width: 0; }
 #intro { gap: 22px; }
 @media (min-width: 591px) and (max-width: 850px) {
   #actions { flex-direction: column-reverse; align-items: end; }
 }
+@media (max-width: 590px) {
+  #actions { flex-wrap: wrap; }
+  #skill { position: static; width: 100%; justify-content: start; }
+}
 @media (max-width: 380px) {
   header { gap: 2px; padding: 0 6px; }
   #modes button, #load, #home { padding: 0 5px; }
+}
+@media (max-width: 350px) {
+  .brand { display: none; }
+  #modes button, #load, #home { padding: 0 4px; font-size: 11px; }
 }
