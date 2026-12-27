@@ -44,6 +44,14 @@ test("later PK3s override earlier maps regardless of picker order", async () => 
   assert.equal(new TextDecoder().decode(await levels[0].bytes()), "new");
 });
 
+test("AAS overrides follow map names and missing routes stay optional", async () => {
+  const maps = pack("a.pk3", {"maps/example.bsp":"map", "maps/free.bsp":"map", "maps/example.aas":"old"});
+  const patch = pack("z.pk3", {"MAPS/Example.AAS":"patched"},true);
+  const {levels} = await indexPk3([patch,maps]);
+  assert.equal(new TextDecoder().decode(await levels[0].navigation()), "patched");
+  assert.equal((await levels[1].navigation()).length,0);
+});
+
 test("shader stages resolve to local TGA tiles and reuse the diffuse image", async () => {
   // 1 × 2 pixels, 24-bit BGR, bottom row first.
   const tga = [0,0,2,0,0,0,0,0,0,0,0,0,1,0,2,0,24,0, 0,0,255, 0,255,0];

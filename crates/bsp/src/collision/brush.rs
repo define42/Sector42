@@ -20,6 +20,17 @@ pub(super) struct Brushes {
     planes: Vec<Plane>,
     brushes: Vec<Brush>,
     index: Vec<Node>,
+    pads: Vec<Pad>,
+    pub(super) pickups: Vec<crate::Pickup>,
+    pub(super) gravity: f32,
+}
+
+#[derive(Clone, Debug)]
+struct Pad {
+    brush: Brush,
+    center: Point,
+    offset: Point,
+    velocity: Point,
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +120,26 @@ fn index(nodes: &mut Vec<Node>, brushes: &mut [Brush], first: usize) {
 }
 
 impl Brushes {
+    pub(super) fn pad_velocity(&self, origin: Point) -> Option<Point> {
+        // Overlapping pads may point at different targets. Use the closest
+        // model center to resolve a simultaneous touch deterministically.
+        self.pads
+            .iter()
+            .filter_map(|pad| {
+                let p = std::array::from_fn(|i| origin[i] - pad.offset[i]);
+                let touch = pad.brush.bounds.overlaps(Bounds::swept(true, p, p))
+                    && self.planes[pad.brush.sides.clone()]
+                        .iter()
+                        .all(|face| face.offset(true, p) <= 0.);
+                touch.then(|| {
+                    let d = std::array::from_fn(|i| p[i] - pad.center[i]);
+                    (dot(d, d), pad.velocity)
+                })
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, v)| v)
+    }
+
     pub(super) fn blocks_players(&self) -> bool {
         self.brushes.iter().any(|brush| brush.blocks(true))
     }
@@ -199,7 +230,7 @@ fn span<'a, T>(data: &'a [T], record: &[u8], at: usize) -> Result<&'a [T], Strin
         .ok_or_else(|| "Invalid IBSP brush range".into())
 }
 
-pub(super) fn decode(bytes: &[u8]) -> Result<Brushes, String> {
+pub(super) fn decode(bytes: &[u8]) -> Result<(Brushes, crate::arena::Metadata), String> {
     let header = range(bytes, 0, 8 + 17 * 8)?;
     if !header.starts_with(b"IBSP") || int(header, 4) != 46 {
         return Err("Expected IBSP version 46".into());
@@ -207,18 +238,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Brushes, String> {
     let lump = |i: usize| section(bytes, header, 8 + i * 8);
     let textures = records::<72>(lump(1)?)?;
     let planes = records::<16>(lump(2)?)?;
-    let model = records::<40>(lump(7)?)?
-        .first()
-        .ok_or("Missing IBSP world model")?;
-    let brushes = span(records::<12>(lump(8)?)?, model, 32)?;
+    let models = records::<40>(lump(7)?)?;
+    let model = models.first().ok_or("Missing IBSP world model")?;
+    let all_brushes = records::<12>(lump(8)?)?;
+    let brushes = span(all_brushes, model, 32)?;
     let sides = records::<8>(lump(9)?)?;
     if brushes.len() > 131_072 {
         return Err("Too many IBSP brushes".into());
     }
+    let (meta, objects) = crate::arena::read(lump(0)?)?;
     let mut world = Brushes {
         planes: Vec::new(),
         brushes: Vec::new(),
         index: Vec::new(),
+        pads: Vec::new(),
+        pickups: objects.pickups,
+        gravity: objects.gravity,
     };
     for brush in brushes {
         let texture = textures
@@ -229,69 +264,126 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Brushes, String> {
         if flags & (WALL | PLAYER_CLIP | WATER | SLIME | LAVA) == 0 || faces.is_empty() {
             continue;
         }
-        // References may alias. Cap the expanded face count before allocation.
-        if faces.len() > 1024 || world.planes.len() + faces.len() > 1_048_576 {
-            return Err("Too many IBSP collision planes".into());
+        if let Some(volume) = volume(&mut world.planes, planes, faces, flags)? {
+            world.brushes.push(volume);
         }
-        let first = world.planes.len();
-        let mut bounds = Bounds {
-            min: [f32::NEG_INFINITY; 3],
-            max: [f32::INFINITY; 3],
-        };
-        for face in faces {
-            let plane = planes
-                .get(int(face, 0) as usize)
-                .ok_or("Invalid IBSP brush plane")?;
-            let n = point(plane, 0);
-            let d = scalar(plane, 12);
-            let length = dot(n, n).sqrt();
-            if !(0.99..=1.01).contains(&length) || !d.is_finite() || d.abs() > 1e7 {
-                return Err("Invalid IBSP plane equation".into());
-            }
-            let normal = n.map(|v| v / length);
-            let distance = d / length;
-            let corner = std::array::from_fn(|i| {
-                if normal[i] < 0. {
-                    PLAYER_MAX[i]
-                } else {
-                    PLAYER_MIN[i]
-                }
-            });
-            world.planes.push(Plane {
-                normal,
-                distance,
-                expanded: distance - dot(normal, corner),
-            });
-
-            // Compiled brushes carry six axial planes, including bevels.
-            for axis in 0..3 {
-                if normal[(axis + 1) % 3] != 0. || normal[(axis + 2) % 3] != 0. {
-                    continue;
-                }
-                if normal[axis] > 0. {
-                    bounds.max[axis] = bounds.max[axis].min(distance);
-                } else {
-                    bounds.min[axis] = bounds.min[axis].max(-distance);
-                }
-            }
-        }
-        if !super::valid(bounds.min) || !super::valid(bounds.max) {
-            return Err("Missing or invalid axial IBSP brush bounds".into());
-        }
-        // Some compilers emit redundant bevels with contradictory axial
-        // planes (e.g. oa_thor). Their intersection is empty.
-        if (0..3).any(|axis| bounds.min[axis] > bounds.max[axis]) {
-            world.planes.truncate(first);
-            continue;
-        }
-        world.brushes.push(Brush {
-            bounds,
-            flags,
-            sides: first..world.planes.len(),
-        });
     }
     index(&mut world.index, &mut world.brushes, 0);
-    Ok(world)
+
+    // Inline trigger models are separate from the solid world. Use their
+    // authored bounds to aim, then test each convex piece for player contact.
+    let mut pad_budget = 8192usize;
+    for push in objects.pushes {
+        let Some(model) = models.get(push.model) else {
+            continue;
+        };
+        let min = point(model, 0);
+        let max = point(model, 12);
+        if !super::valid(min) || !super::valid(max) {
+            continue;
+        }
+        let center: Point = std::array::from_fn(|i| (min[i] + max[i]) * 0.5);
+        let delta: Point = std::array::from_fn(|i| push.target[i] - push.offset[i] - center[i]);
+        // The target is the apex of a ballistic arc.
+        if delta[2] <= 0. {
+            continue;
+        }
+        let seconds = (2. * delta[2] / world.gravity).sqrt();
+        let velocity = [
+            delta[0] / seconds,
+            delta[1] / seconds,
+            world.gravity * seconds,
+        ];
+        if !super::valid(velocity) {
+            continue;
+        }
+        let pieces = span(all_brushes, model, 32)?;
+        pad_budget = pad_budget
+            .checked_sub(pieces.len())
+            .ok_or("Too many IBSP jump pad brushes")?;
+        for piece in pieces {
+            let faces = span(sides, piece, 0)?;
+            if !faces.is_empty()
+                && let Some(brush) = volume(&mut world.planes, planes, faces, 0)?
+            {
+                world.pads.push(Pad {
+                    brush,
+                    center,
+                    offset: push.offset,
+                    velocity,
+                });
+            }
+        }
+    }
+    Ok((world, meta))
+}
+
+fn volume(
+    storage: &mut Vec<Plane>,
+    planes: &[[u8; 16]],
+    faces: &[[u8; 8]],
+    flags: i32,
+) -> Result<Option<Brush>, String> {
+    // References may alias. Cap the expanded face count before allocation.
+    if faces.len() > 1024 || storage.len() + faces.len() > 1_048_576 {
+        return Err("Too many IBSP collision planes".into());
+    }
+    let first = storage.len();
+    let mut bounds = Bounds {
+        min: [f32::NEG_INFINITY; 3],
+        max: [f32::INFINITY; 3],
+    };
+    for face in faces {
+        let plane = planes
+            .get(int(face, 0) as usize)
+            .ok_or("Invalid IBSP brush plane")?;
+        let n = point(plane, 0);
+        let d = scalar(plane, 12);
+        let length = dot(n, n).sqrt();
+        if !(0.99..=1.01).contains(&length) || !d.is_finite() || d.abs() > 1e7 {
+            return Err("Invalid IBSP plane equation".into());
+        }
+        let normal = n.map(|v| v / length);
+        let distance = d / length;
+        let corner = std::array::from_fn(|i| {
+            if normal[i] < 0. {
+                PLAYER_MAX[i]
+            } else {
+                PLAYER_MIN[i]
+            }
+        });
+        storage.push(Plane {
+            normal,
+            distance,
+            expanded: distance - dot(normal, corner),
+        });
+
+        // Compiled brushes carry six axial planes, including bevels.
+        for axis in 0..3 {
+            if normal[(axis + 1) % 3] != 0. || normal[(axis + 2) % 3] != 0. {
+                continue;
+            }
+            if normal[axis] > 0. {
+                bounds.max[axis] = bounds.max[axis].min(distance);
+            } else {
+                bounds.min[axis] = bounds.min[axis].max(-distance);
+            }
+        }
+    }
+    if !super::valid(bounds.min) || !super::valid(bounds.max) {
+        return Err("Missing or invalid axial IBSP brush bounds".into());
+    }
+    // Some compilers emit redundant bevels with contradictory axial
+    // planes (e.g. oa_thor). Their intersection is empty.
+    if (0..3).any(|axis| bounds.min[axis] > bounds.max[axis]) {
+        storage.truncate(first);
+        return Ok(None);
+    }
+    Ok(Some(Brush {
+        bounds,
+        flags,
+        sides: first..storage.len(),
+    }))
 }
 
 #[cfg(test)]
@@ -391,5 +483,79 @@ mod tests {
             bad[at..at + 4].copy_from_slice(&value.to_le_bytes());
             assert!(Hulls::from_ibsp(&bad).is_err());
         }
+    }
+
+    fn append_lump(bytes: &mut Vec<u8>, id: usize, data: &[u8]) {
+        let start = bytes.len() as i32;
+        let field = 8 + id * 8;
+        bytes[field..field + 4].copy_from_slice(&start.to_le_bytes());
+        bytes[field + 4..field + 8].copy_from_slice(&(data.len() as i32).to_le_bytes());
+        bytes.extend_from_slice(data);
+    }
+
+    #[test]
+    fn inline_push_volume_uses_expanded_box_and_targets_the_apex() {
+        let mut bytes = fixture(&[0]);
+        // Move the existing brush from the world into a trigger submodel.
+        let mut models = vec![0; 40];
+        models.extend(
+            [-24f32, -24., -32., 24., 24., 0.]
+                .into_iter()
+                .flat_map(f32::to_le_bytes),
+        );
+        models.extend([0i32, 0, 0, 1].into_iter().flat_map(i32::to_le_bytes));
+        append_lump(&mut bytes, 7, &models);
+        append_lump(
+            &mut bytes,
+            0,
+            br#"
+            { "classname" "worldspawn" "gravity" "400" }
+            { "classname" "trigger_push" "model" "*1" "origin" "128 0 0" "target" "Up" }
+            { "classname" "target_push" "targetname" "up" "origin" "0 0 22" }
+            { "classname" "target_position" "targetname" "up" "origin" "328 100 184" }
+        "#,
+        );
+        let h = Hulls::from_ibsp(&bytes).unwrap();
+        assert!(h.is_arena());
+        assert_eq!(h.gravity(), 400.);
+        assert!(!h.blocks_players());
+        let velocity = Some([200., 100., 400.]);
+        assert_eq!(h.pad_velocity([128., 0., -16.]), velocity);
+        assert_eq!(h.pad_velocity([166., 0., 23.]), velocity);
+        assert_eq!(h.pad_velocity([168., 0., 23.]), None);
+        assert_eq!(h.pad_velocity([128., 0., 25.]), None);
+        assert_eq!(h.pad_velocity([0.; 3]), None);
+        assert_eq!(h.pad_velocity([f32::NAN; 3]), None);
+    }
+
+    #[test]
+    fn only_autonomous_free_for_all_pickups_are_spawned() {
+        let mut bytes = fixture(&[]);
+        append_lump(&mut bytes,0,br#"
+            { "classname" "worldspawn" "gravity" "NaN" }
+            { "classname" "AMMO_CELLS" "origin" "8 4 2" "gametype" "team, ffa" "count" "50" "wait" "-1" "spawnflags" "1" }
+            { "classname" "item_health" "origin" "1 2 3" "notteam" "1" }
+            { "classname" "weapon_x" "origin" "0 0 0" "gametype" "ctf team" }
+            { "classname" "item_botroam" "origin" "1 2 3" }
+            { "classname" "item_quad" "origin" "0 0 0" "notfree" "1" }
+            { "classname" "item_quad" "origin" "0 0 0" "!gametype" "ffa" }
+            { "classname" "item_quad" "origin" "0 0 0" "targetname" "scripted" }
+            { "classname" "item_scout" "origin" "0 0 0" "spawnflags" "2" }
+            { "classname" "weapon_y" "origin" "NaN 0 0" }
+        "#);
+        let h = Hulls::from_ibsp(&bytes).unwrap();
+        assert_eq!(h.gravity(), 800.);
+        let items = h.pickups();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].class, "ammo_cells");
+        assert_eq!(items[0].origin, [8., 4., 2.]);
+        assert_eq!(items[0].count, 50);
+        assert_eq!(items[0].wait, -1.);
+        assert!(items[0].suspended);
+        assert_eq!(items[1].class, "item_health");
+        assert_eq!(
+            (items[1].count, items[1].wait, items[1].suspended),
+            (0, 0., false)
+        );
     }
 }

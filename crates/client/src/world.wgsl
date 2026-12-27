@@ -77,6 +77,16 @@ fn vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
     return Pixel(camera.view_proj * vec4f(p,1.),uv,tint,material,p,light_uv);
 }
 
+@vertex
+fn pickup_vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
+    @location(2) color: vec3f, @location(3) material: vec3f,
+    @location(4) light_uv: vec2f, @location(5) center: vec3f) -> Pixel {
+    let a = camera.eye_time.w * 1.65 + center.x;
+    let xz = mat2x2f(cos(a),sin(a),-sin(a),cos(a))*pos.xz;
+    let p = center + vec3f(xz.x,pos.y+0.22+sin(a*2.0)*0.12,xz.y);
+    return Pixel(camera.view_proj * vec4f(p,1.),uv,color,vec3f(material.xy,-14.),p,light_uv);
+}
+
 const mist = vec3f(0.87,0.42,0.48);
 
 @fragment
@@ -85,6 +95,7 @@ fn pixel(v:Pixel) -> @location(0) vec4f {
     let offset = p-camera.eye_time.xyz;
     let dist = length(offset);
     let texel = textureSample(tiles, point_sampler, v.uv, i32(v.material.x+0.5)).rgb;
+    if v.material.z == -14. {return output_color((texel*1.25+vec3f(0.44))*v.color);}
     if v.material.z == -5. {return output_color(texel*v.color + vec3f(0.08,0.03,0.025));}
     if v.material.z < 0. {return output_color(v.color);}
     var c = v.color * texel;

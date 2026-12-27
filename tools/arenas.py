@@ -58,13 +58,43 @@ for path in sorted(files):
         continue
     start, size = struct.unpack_from("<II",raw,16)
     paths = {path}
+    navigation = f"maps/{name}.aas"
+    if navigation in files:
+        paths.add(navigation)
     for i in range(start,start+size,72):
         key = raw[i:i+64].split(b"\0")[0].decode("latin1").lower().replace("\\","/")
         paths.update(images(key))
     write_pack(name,paths)
     maps.append(name)
 write_pack("materials", scripts)
+# Only ship media needed for the duel. Reuse the material scripts for these
+# models, including texture references outside the powerups directory.
+items = {p for p in files if re.fullmatch(
+    r"models/powerups/(ammo|armor|health|instant)/[^/]+\.(md3|jpg|tga|png)", p)}
+for key in shaders:
+    if key.startswith("models/powerups/") or key in (
+            "redarmor", "yellowarmor", "quaddamage", "smallcross", "mediumcross",
+            "largecross", "megacross", "rcad", "rcad.png"):
+        items.update(images(key))
+items.update(f"sound/{path}.wav" for path in (
+    "misc/am_pkup", "misc/ar2_pkup", "misc/w_pkup", "world/jumppad",
+    "items/m_health", "items/quaddamage", "items/regen", "items/haste"))
+write_pack("items", items)
+
+# Extract numeric settings from the supplied bot profiles as data only.
+# scripts/bots.txt maps the Space Marine model to Grunt's character file.
+profiles = {}
 for actor in actors:
+    character = "grunt" if actor == "smarine" else actor
+    source = f"botfiles/bots/{character}_c.c"
+    raw = data(source).decode("latin1")
+    notices.append(source + "\n" + raw.split("#include")[0])
+    settings = {}
+    for skill, block in re.findall(r"skill\s+(\d+)\s*\{([^}]*)}", raw):
+        settings[int(skill)] = [float(re.search(
+            rf"CHARACTERISTIC_{key}\s+([0-9.]+)", block)[1])
+            for key in ("ATTACK_SKILL", "AIM_ACCURACY", "REACTIONTIME", "AGGRESSION", "JUMPER")]
+    profiles[actor] = settings
     base = f"models/players/{actor}/"
     paths = {base+x for x in ("lower.md3","upper.md3","head.md3","animation.cfg")}
     for part in ("head","lower","upper"):
@@ -73,6 +103,7 @@ for actor in actors:
         for img in re.findall(r'[^,\s]+\.(?:jpg|tga|png)',data(skin).decode("latin1").lower()):
             paths.update(images(img))
     write_pack("bot-"+actor, paths)
+(out/"bots.json").write_text(json.dumps(profiles))
 bundle(root,out)
 (out/"maps.json").write_text(json.dumps(maps))
 (out/"credits.txt").write_text("\n\n".join(notices))

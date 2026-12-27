@@ -18,15 +18,35 @@ and a skill level. **Maps → Selected level → Open** switches arenas.
 
 In an arena duel, use **1–9** for the gauntlet, machine gun, shotgun,
 grenade launcher, rocket launcher, lightning gun, railgun, plasma gun and BFG.
-Weapons have distinct ranges, damage and cooldowns. Watch out for splash
-damage when firing near walls. Ammo is unlimited. Sector42 runs its own
-first-to-five duel rules and bot AI. This mode omits pickups, jump pads,
-moving doors, campaign progression and multiplayer.
+Start with the gauntlet and machine gun, plus an optional gun selected
+before the match. Both fighters compete for the same health, armor, ammo,
+weapons, Quad Damage, Haste and Regeneration. Walk over a gun to equip it.
+Press **Q** or tap **Ammo** to cycle usable weapons. Dim icons indicate
+missing weapons or empty magazines. Both inventories reset between frags.
+Try [Kaos](http://localhost:3000/?openarena=kaos) for heavy armor straight
+ahead of the start and ten jump pads. Hold **A** from spawn in
+[Where Fears Collide](http://localhost:3000/?openarena=oa_spirit3) to launch
+from a pad or in [Galmevish](http://localhost:3000/?openarena=am_galmevish)
+to collect a shotgun.
+
+IBSP movement runs at 120 Hz in Rust with ground friction, air acceleration,
+strafe jumps and map gravity. Run by default and hold **Shift** to walk.
+Jump pads launch either fighter toward the map's target. In included duels,
+the bot uses the supplied character settings for aim, reaction, aggression,
+attacks and jumps. The build extracts skills 1, 4 and 5 and the client
+interpolates skills 2 and 3. The bot uses directed Area Awareness System
+(AAS) routes on 84 maps. Local search handles missing paths and `islandctf`.
+
+Sector42 implements these rules in Rust and WASM. It doesn't execute the
+OpenArena QVMs or BotLib. The one-on-one mode omits expansion weapons,
+some power-ups, scripted movers, teleporters, tournament progression and
+multiplayer.
 
 During `make build`, [the arena packer](tools/arenas.py) reads the supplied
 [PK3s](games/openarena) in filename order, applying later overrides. It
 generates 85 individual map packs, shared materials, animated character
-models, weapon assets and credits in `web/pkg/oa/`. The server distributes
+models, pickup and weapon assets, bot profiles and credits in `web/pkg/oa/`.
+The server distributes
 only the generated subset. The browser requests the selected map and bot
 on demand. **Maps → Credits and licenses** links to the included notices.
 
@@ -60,10 +80,10 @@ development server binding.
 | Start or resume | Click the viewport or press Enter |
 | Move | W A S D |
 | Look | Mouse, drag or arrow keys |
-| Sprint | Hold left Shift |
+| Walk on IBSP maps, sprint elsewhere | Hold left Shift |
 | Jump or swim up | Space |
-| Fire pulse rifle | Hold left mouse button or F |
-| Cycle loaded weapon models | Q during combat |
+| Fire | Hold left mouse button or F |
+| Cycle available weapons | Q or tap Ammo in arena duels |
 | Restart | R |
 | Pause | Esc |
 | Rise or descend in free flight | Space or left Ctrl |
@@ -116,11 +136,10 @@ images alongside the model and keep optional PCM firing sounds under
    try another skill or **Next map** after a win. To pick an arena directly,
    press **Esc** and choose **Maps → Selected level → Open**.
 
-The browser reads the selected files locally. Sector42 supplies the opponent,
-weapons, scoring and movement. Its bot follows the terrain, searches for routes
-around nearby obstacles and can relocate if it gets stuck. The engine does
-not run OpenArena's game code, AAS navigation or tournament progression.
-There are no item pickups, jump pads, scripted lifts or online matches.
+Use **Play OpenArena** for pickup models, ammo rules and character profiles.
+Manually selected files stay local and use the simpler duel rules and local
+pathfinding. IBSP jump pads work in either mode. A bot can relocate when
+it gets stuck or cannot reach its opponent.
 
 ## Play on Quake and LibreQuake maps
 
@@ -169,10 +188,14 @@ SECTOR42_MAPS=/absolute/path/to/maps cargo test -p sector42-client local_map_wal
 
 The optional Bot duel test runs two matches per IBSP46 map, one with an
 auto-aiming player and one with an idle player. Both outcomes were verified
-on all 85 included OpenArena maps after applying patches.
+on all 85 included OpenArena maps after applying patches. Place extracted
+`.aas` files next to their matching `.bsp` files to exercise navigation.
 
 ```sh
-SECTOR42_ARENAS=/absolute/path/to/maps cargo test -p sector42-client local_duel -- --ignored --nocapture
+export SECTOR42_ARENAS=/absolute/path/to/maps
+cargo test -p sector42-client local_duel -- --ignored --nocapture
+cargo test -p sector42-client local_routes -- --ignored --nocapture
+cargo test -p sector42-client local_interactions -- --ignored --nocapture
 ```
 
 ## Docker

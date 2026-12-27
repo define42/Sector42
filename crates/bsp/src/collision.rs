@@ -58,7 +58,39 @@ fn valid(p: Point) -> bool {
 impl Hulls {
     /// Decode static convex brushes belonging to the IBSP46 world model.
     pub fn from_ibsp(bytes: &[u8]) -> Result<Self, String> {
-        Ok(Self(World::Brushes(brush::decode(bytes)?)))
+        Ok(Self::arena_level(bytes)?.0)
+    }
+
+    pub(crate) fn arena_level(bytes: &[u8]) -> Result<(Self, crate::arena::Metadata), String> {
+        let (world, meta) = brush::decode(bytes)?;
+        Ok((Self(World::Brushes(world)), meta))
+    }
+
+    pub fn is_arena(&self) -> bool {
+        matches!(self.0, World::Brushes(_))
+    }
+
+    /// Downward acceleration magnitude in map units per second squared.
+    pub fn gravity(&self) -> f32 {
+        match &self.0 {
+            World::Brushes(world) => world.gravity,
+            World::Trees(_) => crate::arena::DEFAULT_GRAVITY,
+        }
+    }
+
+    pub fn pickups(&self) -> &[crate::Pickup] {
+        match &self.0 {
+            World::Brushes(world) => &world.pickups,
+            World::Trees(_) => &[],
+        }
+    }
+
+    /// Launch vector for a player overlapping a jump pad, in raw map units.
+    pub fn pad_velocity(&self, origin: Point) -> Option<Point> {
+        match &self.0 {
+            World::Brushes(world) if valid(origin) => world.pad_velocity(origin),
+            _ => None,
+        }
     }
 
     pub fn blocks_players(&self) -> bool {

@@ -1,7 +1,6 @@
 //! Static meshes from IBSP version 46. No game code or shader scripts run.
 //! The caller resolves the material paths using its own content sources.
 
-use super::entities::{position, token};
 use super::{Hulls, Vertex, dot, int, name, point, range, records, scalar, section};
 
 #[derive(Debug)]
@@ -32,16 +31,19 @@ pub fn load(bytes: &[u8]) -> Result<Level, String> {
         return Err("Expected IBSP version 46".into());
     }
     let lump = |i: usize| section(bytes, header, 8 + i * 8);
+    let (hulls, meta) = Hulls::arena_level(bytes)?;
+    if meta.spawns.is_empty() {
+        return Err("IBSP has no player starts".into());
+    }
     let mut level = Level {
-        name: "IBSP46".into(),
+        name: meta.name,
         vertices: Vec::new(),
         materials: Vec::new(),
         lightmap: Vec::new(),
-        spawns: Vec::new(),
-        markers: Vec::new(),
-        hulls: Hulls::from_ibsp(bytes)?,
+        spawns: meta.spawns,
+        markers: meta.markers,
+        hulls,
     };
-    level.entities(lump(0)?)?;
     let shaders = records::<72>(lump(1)?)?;
     let world = records::<40>(lump(7)?)?
         .first()
@@ -284,78 +286,6 @@ impl Level {
             };
         }
         self.vertices.extend(tri);
-    }
-
-    fn entities(&mut self, bytes: &[u8]) -> Result<(), String> {
-        if bytes.len() > 4 * 1024 * 1024 {
-            return Err("IBSP entity list too large".into());
-        }
-        let text = String::from_utf8_lossy(bytes);
-        let mut input = text.trim_end_matches(char::from(0));
-        loop {
-            match token(&mut input)? {
-                "" => break,
-                "{" => {}
-                _ => return Err("Expected IBSP entity".into()),
-            }
-            let (mut class, mut title, mut origin, mut angle) = ("", "", "", "0");
-            loop {
-                let key = token(&mut input)?;
-                if key == "}" {
-                    break;
-                }
-                if key.is_empty() {
-                    return Err("Unclosed IBSP entity".into());
-                }
-                let value = token(&mut input)?;
-                match key {
-                    "classname" => class = value,
-                    "origin" => origin = value,
-                    "message" => title = value,
-                    "angle" => angle = value,
-                    "angles" => angle = value.split_whitespace().nth(1).unwrap_or("0"),
-                    _ => {}
-                }
-            }
-            if class == "worldspawn" && !title.trim().is_empty() {
-                self.name = title.trim().chars().take(80).collect();
-            }
-            let Ok(p) = position(origin) else {
-                continue;
-            };
-            let spawn = matches!(
-                class,
-                "info_player_start"
-                    | "info_player_deathmatch"
-                    | "team_CTF_redplayer"
-                    | "team_CTF_blueplayer"
-                    | "team_CTF_redspawn"
-                    | "team_CTF_bluespawn"
-            );
-            if spawn && self.spawns.len() < 4096 {
-                let yaw = angle
-                    .trim()
-                    .parse::<f32>()
-                    .ok()
-                    .filter(|n| n.abs() < 1e7)
-                    .unwrap_or(0.);
-                self.spawns.push((p, yaw));
-            }
-            if self.markers.len() < 4096
-                && (spawn
-                    || class.starts_with("item_")
-                    || class.starts_with("weapon_")
-                    || class.starts_with("ammo_")
-                    || class.starts_with("team_")
-                    || class == "target_location")
-            {
-                self.markers.push(p);
-            }
-        }
-        if self.spawns.is_empty() {
-            return Err("IBSP has no player starts".into());
-        }
-        Ok(())
     }
 }
 

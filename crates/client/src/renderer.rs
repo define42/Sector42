@@ -14,6 +14,9 @@ pub struct Renderer {
     scene: Mesh,
     weapon: Option<Mesh>,
     actor: Option<Mesh>,
+    collectibles: std::collections::BTreeMap<String, Mesh>,
+    pickup_pipeline: gpu::RenderPipeline,
+    positions: gpu::Buffer,
     layout: gpu::BindGroupLayout,
     world: gpu::RenderPipeline,
     sky: gpu::RenderPipeline,
@@ -150,6 +153,14 @@ impl Renderer {
             step_mode: gpu::VertexStepMode::Vertex,
             attributes: &gpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Float32x3,3=>Float32x3,4=>Float32x2],
         }];
+        let instanced = [
+            buffers[0].clone(),
+            gpu::VertexBufferLayout {
+                array_stride: 12,
+                step_mode: gpu::VertexStepMode::Instance,
+                attributes: &gpu::vertex_attr_array![5=>Float32x3],
+            },
+        ];
         let pipeline = |vertex, fragment, sky: bool| {
             device.create_render_pipeline(&gpu::RenderPipelineDescriptor {
                 label: None,
@@ -158,7 +169,13 @@ impl Renderer {
                     module: &shader,
                     entry_point: Some(vertex),
                     compilation_options: Default::default(),
-                    buffers: if sky { &[] } else { &buffers },
+                    buffers: if sky {
+                        &[]
+                    } else if vertex == "pickup_vertex" {
+                        &instanced
+                    } else {
+                        &buffers
+                    },
                 },
                 fragment: Some(gpu::FragmentState {
                     module: &shader,
@@ -182,6 +199,14 @@ impl Renderer {
         let world = pipeline("vertex", "pixel", false);
         let sky = pipeline("sky_vertex", "sky_pixel", true);
         let viewmodel = pipeline("weapon_vertex", "weapon_pixel", false);
+        let pickup_pipeline = pipeline("pickup_vertex", "pixel", false);
+        // Same cap as the IBSP entity reader. All copies of a model share a mesh.
+        let positions = device.create_buffer(&gpu::BufferDescriptor {
+            label: Some("Pickup instances"),
+            size: 4096 * 12,
+            usage: gpu::BufferUsages::VERTEX | gpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let scene = upload(&device, &queue, &layout, &camera, Source::World(scene));
         Ok(Self {
             device,
@@ -193,6 +218,9 @@ impl Renderer {
             scene,
             weapon: None,
             actor: None,
+            collectibles: Default::default(),
+            pickup_pipeline,
+            positions,
             layout,
             world,
             sky,
@@ -211,8 +239,53 @@ impl Renderer {
         );
     }
 
+    pub fn has_pickup(&self, name: &str) -> bool {
+        self.collectibles.contains_key(name)
+    }
+
+    pub fn install_pickup(&mut self, name: String, mut vertices: Vec<Vertex>, tiles: &[u8]) {
+        let mut low = Vec3::splat(f32::INFINITY);
+        let mut high = -low;
+        for v in &vertices {
+            let p = Vec3::from(v.pos);
+            low = low.min(p);
+            high = high.max(p);
+        }
+        let center = (high + low) * 0.5;
+        let (size, color) = match name.as_str() {
+            "health/small_cross" => (0.50, [0.34, 1., 0.46]),
+            "health/medium_cross" => (0.68, [1., 0.91, 0.3]),
+            "health/large_cross" => (0.85, [1., 0.44, 0.16]),
+            "health/mega_cross" => (1., [0.24, 0.6, 1.]),
+            "armor/shard" => (0.55, [0.45, 1., 0.55]),
+            "armor/armor_yel" => (1., [1., 0.86, 0.18]),
+            "armor/armor_red" => (1., [1., 0.24, 0.18]),
+            "instant/haste" => (1., [1., 0.82, 0.07]),
+            "instant/quad" => (1., [0.23, 0.55, 1.]),
+            "instant/regen" => (1., [1., 0.12, 0.26]),
+            _ if name.starts_with("ammo/") => (0.72, [1.; 3]),
+            _ => (1.26, [1.; 3]),
+        };
+        let scale = size / (high - low).max_element().max(0.001);
+        for v in &mut vertices {
+            let local = (Vec3::from(v.pos) - center) * scale;
+            v.pos = [local.x, local.z, local.y];
+            v.color = (Vec3::from(v.color) * Vec3::from(color)).to_array();
+        }
+        self.collectibles.insert(
+            name,
+            upload(
+                &self.device,
+                &self.queue,
+                &self.layout,
+                &self.camera,
+                Source::Weapon(&vertices, tiles),
+            ),
+        );
+    }
     pub fn clear_actor(&mut self) {
         self.actor = None;
+        self.collectibles.clear();
     }
     pub fn install_actor(&mut self, vertices: &[Vertex], tiles: &[u8]) {
         self.actor = Some(upload(
@@ -263,12 +336,35 @@ impl Renderer {
         height: u32,
         mut data: Camera,
         playing: bool,
+        items: &[crate::items::Item],
     ) -> Result<(), JsValue> {
         if width != self.config.width || height != self.config.height {
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
             self.depth = depth_view(&self.device, &self.config);
+        }
+        let mut positions = Vec::with_capacity(items.len());
+        let mut batches = Vec::new();
+        let eye = Vec3::from_slice(&data[8]);
+        for group in items.chunk_by(|a, b| a.model == b.model) {
+            if let Some(mesh) = self.collectibles.get(group[0].model) {
+                let first = positions.len() as u64;
+                positions.extend(
+                    group
+                        .iter()
+                        .filter(|i| i.remaining <= 0. && eye.distance_squared(i.pos) < 64. * 64.)
+                        .map(|i| i.pos.to_array()),
+                );
+                let end = positions.len() as u64;
+                if end > first {
+                    batches.push((mesh, first * 12..end * 12, (end - first) as u32));
+                }
+            }
+        }
+        if !positions.is_empty() {
+            self.queue
+                .write_buffer(&self.positions, 0, bytemuck::cast_slice(&positions));
         }
         let actor = self
             .actor
@@ -332,6 +428,16 @@ impl Renderer {
                     pass.set_bind_group(0, &bot.group, &[]);
                     pass.set_vertex_buffer(0, bot.geometry.slice(..));
                     pass.draw(first..first + count, 0..1);
+                    pass.set_bind_group(0, &mesh.group, &[]);
+                }
+                if !batches.is_empty() {
+                    pass.set_pipeline(&self.pickup_pipeline);
+                    for (model, range, n) in &batches {
+                        pass.set_bind_group(0, &model.group, &[]);
+                        pass.set_vertex_buffer(0, model.geometry.slice(..));
+                        pass.set_vertex_buffer(1, self.positions.slice(range.clone()));
+                        pass.draw(0..model.count, 0..*n);
+                    }
                     pass.set_bind_group(0, &mesh.group, &[]);
                 }
                 pass.set_pipeline(&self.sky);

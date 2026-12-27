@@ -19,7 +19,10 @@ pub struct Simulation {
     pitch: f32,
     solids: Vec<Aabb>,
     imported: bool,
-    ibsp: bool,
+    pub ibsp: bool,
+    arena_mode: bool,
+    navigation: Option<std::rc::Rc<crate::aas::Navigation>>,
+    pub pad_launch: bool,
     pub duel: Option<Duel>,
     pub difficulty: u8,
     hulls: Option<sector42_bsp::Hulls>,
@@ -57,6 +60,9 @@ impl Simulation {
             solids: scene.solids,
             imported: scene.imported,
             ibsp: scene.ibsp,
+            arena_mode: false,
+            navigation: None,
+            pad_launch: false,
             duel: (scene.ibsp && scene.hulls.is_some()).then(|| Duel::new(3)),
             difficulty: 3,
             hunting: scene.hulls.is_some(),
@@ -68,13 +74,31 @@ impl Simulation {
         sim.restart();
         sim
     }
+    pub fn enable_arena(&mut self, aas: &[u8]) -> Result<(), String> {
+        if !self.ibsp {
+            return Err("Expected OpenArena geometry".into());
+        }
+        self.arena_mode = true;
+        self.navigation = None;
+        if !aas.is_empty() {
+            self.navigation = Some(std::rc::Rc::new(crate::aas::Navigation::parse(aas)?));
+        }
+        Ok(())
+    }
     pub fn restart(&mut self) {
+        self.pad_launch = false;
         self.respawn();
         if !self.imported && !self.hunting {
             self.pitch = 0.065;
         }
         if self.duel.is_some() {
-            self.duel = Some(Duel::new(self.difficulty));
+            let mut duel = Duel::new(self.difficulty);
+            if self.arena_mode
+                && let Some(hulls) = &self.hulls
+            {
+                duel.enable_arena(hulls, self.navigation.clone());
+            }
+            self.duel = Some(duel);
         }
         self.mask = 0;
         self.hunt = Hunt::new();
@@ -111,6 +135,7 @@ impl Simulation {
         }
     }
     pub fn update(&mut self, dt: f32, keys: u32) {
+        self.pad_launch = false;
         let key = |bit: u32| ((keys >> bit) & 1) as f32;
         let (s, c) = self.yaw.sin_cos();
         let stride = key(0) - key(1);
@@ -125,7 +150,9 @@ impl Simulation {
             return;
         }
         if let Some(hulls) = &self.hulls {
+            self.walker.haste = self.duel.as_ref().is_some_and(|d| d.inventory.haste > 0.);
             self.walker.update(dt, wish, sprint, jump, hulls);
+            self.pad_launch = self.walker.take_pad_launch();
         } else {
             self.player.update(dt, wish, sprint, jump, &self.solids);
         }
@@ -312,6 +339,7 @@ fn local_duel() {
         let layers = map.materials.len().min(crate::scene::MAX_LAYERS);
         let scene = Scene::from_ibsp(map, vec![0; layers * crate::scene::LAYER_BYTES])?;
         let mut sim = Simulation::new(scene);
+        sim.enable_arena(&std::fs::read(path.with_extension("aas")).unwrap_or_default())?;
         const DT: f32 = 1. / 60.;
         let mut seconds = 0.;
         for fire in [true, false] {
@@ -325,7 +353,13 @@ fn local_duel() {
                         sim.pitch = v.y.atan2(v.with_y(0.).length()).clamp(-1.54, 1.54);
                     }
                 }
-                sim.update(DT, if fire { 128 } else { 0 });
+                // Do not waste finite ammunition firing into a wall.
+                let exposed = fire
+                    && sim
+                        .duel
+                        .as_ref()
+                        .is_some_and(|d| d.visible_to(sim.eye(), sim.hulls.as_ref().unwrap()));
+                sim.update(DT, if exposed { 128 } else { 0 });
                 if sim.duel.as_ref().is_some_and(Duel::complete) {
                     seconds += tick as f32 * DT;
                     break;
@@ -367,4 +401,54 @@ fn local_duel() {
         failures.join("\n")
     );
     eprintln!("Verified wins and losses on all {total} arenas");
+}
+
+#[test]
+#[ignore = "set SECTOR42_ARENAS to a folder containing the unpacked arenas"]
+fn local_interactions() {
+    use crate::arsenal::Weapon;
+    let dir = std::path::PathBuf::from(std::env::var("SECTOR42_ARENAS").unwrap());
+    let load = |name: &str| {
+        let path = dir.join(format!("{name}.bsp"));
+        let map = sector42_bsp::ibsp::load(&std::fs::read(&path).unwrap()).unwrap();
+        let layers = map.materials.len();
+        let scene = Scene::from_ibsp(map, vec![0; layers * crate::scene::LAYER_BYTES]).unwrap();
+        let mut sim = Simulation::new(scene);
+        sim.enable_arena(&std::fs::read(path.with_extension("aas")).unwrap_or_default())
+            .unwrap();
+        sim.restart();
+        sim
+    };
+
+    const LEFT: u32 = 4;
+    for hz in [30, 60, 120] {
+        let dt = 1. / hz as f32;
+        let mut sim = load("oa_spirit3");
+        let floor = sim.eye().y;
+        let mut launches = 0;
+        for _ in 0..hz {
+            sim.update(dt, if launches == 0 { LEFT } else { 0 });
+            launches += u32::from(sim.pad_launch);
+        }
+        assert_eq!(launches, 1);
+        assert!(sim.eye().y > floor + 1.);
+
+        let mut sim = load("am_galmevish");
+        assert!(!sim.duel.as_ref().unwrap().inventory.owns(Weapon::Shotgun));
+        for _ in 0..2 * hz {
+            sim.update(dt, LEFT);
+            if sim.duel.as_ref().unwrap().pickup == Some("shotgun") {
+                break;
+            }
+        }
+        let d = sim.duel.as_mut().unwrap();
+        d.equip("shotgun");
+        assert!(d.arsenal.weapon == Weapon::Shotgun);
+        assert_eq!(d.inventory.ammo[Weapon::Shotgun as usize], 10);
+        sim.update(dt, 128);
+        assert_eq!(
+            sim.duel.as_ref().unwrap().inventory.ammo[Weapon::Shotgun as usize],
+            9
+        );
+    }
 }

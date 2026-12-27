@@ -5,6 +5,7 @@ import { directory, extract } from "./archive.js";
 const MiB = 1024 * 1024;
 
 const mapPath = /^maps\/[^/]+\.bsp$/i;
+const aasPath = /^maps\/[^/]+\.aas$/i;
 const materials = /^scripts\/[^/]+\.shader$/i;
 const imageType = /\.(tga|jpe?g|png)$/i;
 const weaponPath = /^models\/weapons2?\/([a-z0-9][a-z0-9_-]{0,62})\/\1(_barrel)?\.md3$/i;
@@ -21,7 +22,7 @@ export async function indexPk3(files) {
       pathBytes += entry.original.length;
       if (++total > 65536 || pathBytes > 8 * MiB) throw Error("PK3 directory too large.");
       entries.set(entry.path.toLowerCase(), entry);
-    }, (_, path) => mapPath.test(path) || materials.test(path) || imageType.test(path)
+    }, (_, path) => mapPath.test(path) || aasPath.test(path) || materials.test(path) || imageType.test(path)
       || weaponPath.test(path) || weaponSound.test(path));
   }
   const levels = [];
@@ -30,6 +31,10 @@ export async function indexPk3(files) {
     if (levels.length >= 512) throw Error("Select up to 512 PK3 maps.");
     levels.push({
       label: entry.name.slice(0, -4) + " · " + entry.file.name,
+      async navigation() {
+        const nav = entries.get(path.slice(0,-4)+".aas");
+        return nav && nav.size <= 32 * MiB ? unpack(nav) : new Uint8Array();
+      },
       async bytes() {
         if (entry.size > 192 * MiB) throw Error("BSP exceeds 192 MiB.");
         return unpack(entry);

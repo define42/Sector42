@@ -46,7 +46,8 @@ export class Armory {
   load(pack, bundled = false) {
     const additions = pack.weapons.map(model => ({...model, tiles:pack.tiles}));
     if (bundled) this.bundled = additions;
-    const byId = new Map(this.bundled.map(model => [model.id,model]));
+    // Keep the nine numbered arena slots in gameplay order.
+    const byId = new Map(pack.profiles ? [] : this.bundled.map(model => [model.id,model]));
     for (const model of additions) byId.set(model.id,model);
     this.items = [...byId.values()];
     const start = additions.find(m => m.id === "machinegun") || additions[0];

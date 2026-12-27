@@ -53,8 +53,19 @@
       <div id="weapon"><img src="pulse.svg" alt=""><i></i></div>
       <div id="damage"></div>
       <div id="radar"><b>▲</b></div>
-      <div id="vitals"><span>+</span><b id="hp">100</b></div>
-      <div id="tally"><span id="wave">WAVE 1 / 3</span><b id="kills">0 / 9</b></div>
+      <div id="vitals">
+        <span>+</span><b id="hp">100</b>
+        <div id="protection" hidden>
+          <svg viewBox="0 0 20 24" role="img" aria-label="Armor"><path d="M10 2 18 5V11Q18 17 10 22Q2 17 2 11V5Z M10 6V17"/></svg>
+          <b id="armor">0</b>
+        </div>
+        <button id="rounds" aria-label="Ammo, switch weapon" title="Switch weapon" hidden>Ammo <b id="ammo">0</b></button>
+      </div>
+      <div id="tally">
+        <div><span id="wave">WAVE 1 / 3</span><span id="botArmor" hidden></span></div>
+        <b id="kills">0 / 9</b>
+      </div>
+      <div id="powers"><b id="quad" hidden></b><b id="regen" hidden></b><b id="haste" hidden></b></div>
     </div>
     <div id="hud" hidden>
       <span id="counter"><svg viewBox="0 0 20 24"><path fill="#94ffff" d="M10 0 19 12 10 24 1 12Z"/><path fill="#03bdda" d="m10 24 9-12-9 3-9-3Z"/><path fill="#32e7f2" d="m10 0 9 12-9 3Z"/></svg><b id="score">0</b> / 3</span>
@@ -114,7 +125,7 @@
     <span><svg viewBox="0 0 20 24"><rect x="3" y="1" width="14" height="22" rx="7"/><path d="M10 6v3"/></svg> Look</span>
     <span id="fireHint" hidden><kbd>F</kbd> Fire</span>
     <span><kbd>Space</kbd><abbr id="jumptext">Jump</abbr></span>
-    <span><kbd>Shift</kbd> Sprint</span>
+    <span><kbd>Shift</kbd> <span id="pace">Sprint</span></span>
     <span><kbd>R</kbd> Restart</span>
     <span><kbd>Esc</kbd> Pause</span>
   </footer>

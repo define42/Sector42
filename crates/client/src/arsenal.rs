@@ -2,6 +2,8 @@
 use crate::combat::Arena;
 use glam::Vec3;
 
+// Slots 1–9 match the arena hotkeys and inventory mask. Zero is the demo gun.
+#[repr(u8)]
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Weapon {
     #[default]
@@ -19,7 +21,6 @@ pub enum Weapon {
 use Weapon::*;
 
 impl Weapon {
-    #[cfg(target_arch = "wasm32")]
     pub fn from_id(id: &str) -> Self {
         match id {
             "gauntlet" => Gauntlet,
@@ -60,6 +61,7 @@ pub struct Arsenal {
     pub weapon: Weapon,
     missiles: Vec<Missile>,
     cooldown: f32,
+    pub haste: bool,
     pub flash: f32,
     pub shot: bool,
     impact: Option<(Vec3, f32)>,
@@ -96,6 +98,10 @@ impl Arsenal {
         };
     }
 
+    pub fn projectiles(&self) -> bool {
+        !self.missiles.is_empty() || self.impact.is_some()
+    }
+
     pub fn camera(&self, out: &mut [[f32; 4]]) {
         for (slot, m) in out.iter_mut().zip(&self.missiles) {
             let code = match m.kind {
@@ -106,7 +112,7 @@ impl Arsenal {
             *slot = m.pos.extend(code).to_array();
         }
         if let Some((pos, t)) = self.impact {
-            out[7] = pos.extend(4. + t * 8.).to_array();
+            out[out.len() - 1] = pos.extend(4. + t * 8.).to_array();
         }
     }
 
@@ -129,7 +135,7 @@ impl Arsenal {
         self.shot = firing && self.cooldown <= 0.;
         if self.shot {
             self.flash = 1.;
-            self.cooldown = self.weapon.delay();
+            self.cooldown = self.weapon.delay() / if self.haste { 1.3 } else { 1. };
             match self.weapon {
                 Grenade | Rocket | Plasma | Bfg => {
                     let (speed, lift) = match self.weapon {
@@ -184,7 +190,7 @@ impl Arsenal {
             for _ in 0..steps {
                 m.age += tick;
                 if m.kind == Grenade {
-                    m.velocity.y -= 25. * tick;
+                    m.velocity.y -= arena.hulls.map_or(25., |h| h.gravity() / 32.) * tick;
                 }
                 let travel = m.velocity * tick;
                 let ray = travel.normalize_or_zero();

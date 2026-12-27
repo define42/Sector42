@@ -13,6 +13,7 @@ pub struct Engine {
     sim: Simulation,
     pending: Option<sector42_bsp::ibsp::Level>,
     pending_actor: Option<md3::Model>,
+    pending_item: Option<(String, md3::Model)>,
     pending_weapon: Option<md3::Model>,
 }
 
@@ -27,6 +28,7 @@ impl Engine {
             sim: Simulation::new(scene),
             pending: None,
             pending_actor: None,
+            pending_item: None,
             pending_weapon: None,
         })
     }
@@ -89,6 +91,60 @@ impl Engine {
     pub fn discard_weapon(&mut self) {
         self.pending_weapon = None;
     }
+    pub fn enable_arena(&mut self, aas: &[u8]) -> Result<(), JsValue> {
+        Ok(self.sim.enable_arena(aas)?)
+    }
+    pub fn set_profile(&mut self, settings: &[f32]) {
+        if let Some(d) = self.sim.duel.as_mut()
+            && let [attack, accuracy, reaction, aggression, jumper] = *settings
+            && settings.iter().all(|n| n.is_finite())
+        {
+            d.profile = crate::duel::Profile {
+                attack: attack.clamp(0., 1.),
+                accuracy: accuracy.clamp(0., 1.),
+                reaction: reaction.clamp(0., 5.),
+                aggression: aggression.clamp(0., 1.),
+                jumper: jumper.clamp(0., 1.),
+            };
+        }
+    }
+    pub fn pickup_models(&self) -> Vec<String> {
+        let mut models = Vec::new();
+        if let Some(d) = &self.sim.duel {
+            for group in d.items.chunk_by(|a, b| a.model == b.model) {
+                if !self.gpu.has_pickup(group[0].model) {
+                    models.push(group[0].model.to_owned());
+                }
+            }
+        }
+        models
+    }
+    pub fn prepare_pickup(
+        &mut self,
+        id: &str,
+        bytes: &[u8],
+        barrel: &[u8],
+    ) -> Result<Vec<String>, JsValue> {
+        self.pending_item = None;
+        if !self.pickup_models().iter().any(|key| key == id) {
+            return Err("Unknown pickup".into());
+        }
+        let model = md3::load_with_barrel(bytes, barrel)?;
+        if model.materials.is_empty() || model.vertices.is_empty() {
+            return Err("Empty pickup".into());
+        }
+        let names = model.materials.clone();
+        self.pending_item = Some((id.to_owned(), model));
+        Ok(names)
+    }
+    pub fn install_pickup(&mut self, tiles: Vec<u8>) -> Result<(), JsValue> {
+        let (name, model) = self.pending_item.take().ok_or("Missing pickup")?;
+        if tiles.len() != model.materials.len() * LAYER_BYTES * 4 {
+            return Err("Invalid pickup textures".into());
+        }
+        self.gpu.install_pickup(name, model.vertices, &tiles);
+        Ok(())
+    }
     pub fn prepare_actor(
         &mut self,
         lower: &[u8],
@@ -135,8 +191,71 @@ impl Engine {
     }
     pub fn select_weapon(&mut self, id: &str) {
         if let Some(duel) = &mut self.sim.duel {
-            duel.arsenal.weapon = crate::arsenal::Weapon::from_id(id);
+            duel.equip(id);
         }
+    }
+    pub fn pad_launch(&self) -> bool {
+        self.sim.pad_launch
+    }
+    pub fn is_ibsp(&self) -> bool {
+        self.sim.ibsp
+    }
+    pub fn pickup(&self) -> String {
+        self.sim
+            .duel
+            .as_ref()
+            .and_then(|d| d.pickup)
+            .unwrap_or_default()
+            .into()
+    }
+    pub fn armor(&self) -> u8 {
+        self.sim.duel.as_ref().map_or(0, |d| d.inventory.armor)
+    }
+    pub fn rival_armor(&self) -> u8 {
+        self.sim.duel.as_ref().map_or(0, |d| d.rival.armor)
+    }
+    pub fn quad(&self) -> f32 {
+        self.sim.duel.as_ref().map_or(0., |d| d.inventory.quad)
+    }
+    pub fn haste(&self) -> f32 {
+        self.sim.duel.as_ref().map_or(0., |d| d.inventory.haste)
+    }
+    pub fn regen(&self) -> f32 {
+        self.sim.duel.as_ref().map_or(0., |d| d.inventory.regen)
+    }
+    pub fn ammo(&self) -> i32 {
+        self.sim.duel.as_ref().map_or(-1, |d| {
+            let i = d.arsenal.weapon as usize;
+            if d.arena_mode && i >= 2 {
+                d.inventory.ammo[i] as i32
+            } else {
+                -1
+            }
+        })
+    }
+    pub fn slot(&self) -> u8 {
+        self.sim.duel.as_ref().map_or(0, |d| d.arsenal.weapon as u8)
+    }
+    pub fn rival_slot(&self) -> u8 {
+        self.sim
+            .duel
+            .as_ref()
+            .map_or(0, |d| d.rival_gun.weapon as u8)
+    }
+    pub fn usable_slots(&self) -> u16 {
+        self.sim.duel.as_ref().map_or(0, |d| {
+            d.inventory
+                .ammo
+                .iter()
+                .enumerate()
+                .fold(d.inventory.weapons, |mask, (i, n)| {
+                    if i >= 2 && *n == 0 {
+                        mask & !(1 << i)
+                    } else {
+                        mask
+                    }
+                })
+        })
     }
     pub fn health(&self) -> u8 {
         self.sim
@@ -187,6 +306,7 @@ impl Engine {
             height,
             self.sim.camera(width as f32 / height as f32, time),
             dt > 0.,
+            self.sim.duel.as_ref().map_or(&[], |d| d.items.as_slice()),
         )?;
         Ok(self.sim.mask)
     }
