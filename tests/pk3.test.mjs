@@ -44,6 +44,14 @@ test("later PK3s override earlier maps regardless of picker order", async () => 
   assert.equal(new TextDecoder().decode(await levels[0].bytes()), "new");
 });
 
+test("AAS overrides follow map names and missing routes stay optional", async () => {
+  const maps = pack("a.pk3", {"maps/example.bsp":"map", "maps/free.bsp":"map", "maps/example.aas":"old"});
+  const patch = pack("z.pk3", {"MAPS/Example.AAS":"patched"},true);
+  const {levels} = await indexPk3([patch,maps]);
+  assert.equal(new TextDecoder().decode(await levels[0].navigation()), "patched");
+  assert.equal((await levels[1].navigation()).length,0);
+});
+
 test("shader stages resolve to local TGA tiles and reuse the diffuse image", async () => {
   // 1 × 2 pixels, 24-bit BGR, bottom row first.
   const tga = [0,0,2,0,0,0,0,0,0,0,0,0,1,0,2,0,24,0, 0,0,255, 0,255,0];
@@ -75,4 +83,78 @@ test("broken or missing images produce the same fallback", async () => {
   const names = ["textures/brick"];
   assert.deepEqual(await bad.tiles(names), await empty.tiles(names));
   await assert.rejects(bad.tiles(Array(257).fill("textures/brick")));
+});
+
+// Silent 8 kHz, 8-bit, mono PCM.
+function wav(samples = 32) {
+  const data = Buffer.alloc(44 + samples);
+  data.write("RIFF");
+  data.writeUInt32LE(36 + samples, 4);
+  data.write("WAVEfmt ", 8);
+  data.writeUInt32LE(16, 16);
+  data.writeUInt16LE(1, 20);
+  data.writeUInt16LE(1, 22);
+  data.writeUInt32LE(8000, 24);
+  data.writeUInt32LE(8000, 28);
+  data.writeUInt16LE(1, 32);
+  data.writeUInt16LE(8, 34);
+  data.write("data", 36);
+  data.writeUInt32LE(samples, 40);
+  data.fill(128, 44);
+  return data;
+}
+
+test("weapon parts and materials resolve across patches without a map", async () => {
+  const base = pack("a.pk3", {
+    "models/weapons2/machinegun/machinegun.md3": "body",
+    "models/weapons2/machinegun/machinegun_barrel.md3": "barrel",
+    "sound/weapons/machinegun/machgf1b.wav": wav(),
+    "models/weapons/test_beam/test_beam.md3": "my gun",
+    "models/weapons2/notagun/notagun_flash.md3": "ignore",
+    "models/weapons/orphan/orphan_barrel.md3": "ignore",
+    "models/weapons2/skip/different.md3": "ignore",
+    "models/weapons/test_beam/paint.tga": [0,0,2,0,0,0,0,0,0,0,0,0,1,0,1,0,24,0,42,45,48]
+  });
+  const patch = pack("z.pk3", {
+    "MODELS/WEAPONS2/MachineGun/MachineGun.md3": "patched",
+    "scripts/weapon.shader": "models/weapons/test_beam/body { { map models/weapons/test_beam/paint.tga } }"
+  }, true);
+  const {levels, weapons, tiles} = await indexPk3([patch,base]);
+  assert.equal(levels.length, 0);
+  assert.deepEqual(weapons.map(w => w.id), ["machinegun", "test_beam"]);
+  const [gun, beam] = weapons;
+  assert.equal(gun.label, "Machine gun");
+  assert.equal(beam.label, "Test beam");
+  assert.equal(new TextDecoder().decode(await gun.bytes()), "patched");
+  assert.equal(new TextDecoder().decode(await gun.barrel()), "barrel");
+  assert.deepEqual(await gun.sound(), new Uint8Array(wav()));
+  assert.deepEqual(await beam.barrel(), new Uint8Array());
+  assert.deepEqual(await beam.sound(), new Uint8Array());
+  const pixels = await tiles(["MODELS\\weapons\\test_beam\\body.TGA"]);
+  assert.deepEqual([...pixels.slice(0,4)], [48,45,42,255]);
+});
+
+test("weapon sound selection is restricted to short firing WAVs", async () => {
+  const {weapons} = await indexPk3([pack("effects.pk3", {
+    "models/weapons2/a/a.md3":"a",
+    "sound/weapons/a/fire.wav": wav(),
+    "models/weapons2/b/b.md3":"b",
+    "sound/weapons/b/fire.wav": wav(40000),
+    "models/weapons2/c/c.md3":"c",
+    "sound/weapons/c/c_fire.wav": "invalid",
+    "models/weapons2/d/d.md3":"d",
+    "sound/weapons/d/hit.wav": wav(),
+    "sound/music/d/fire.wav": wav(),
+    "models/weapons2/e/e.md3":"e",
+    "sound/weapons/e/fire.wav": Buffer.alloc(1024 * 1024 + 1)
+  }, true)]);
+  assert.deepEqual(await weapons[0].sound(), new Uint8Array(wav()));
+  for (const weapon of weapons.slice(1)) assert.deepEqual(await weapon.sound(), new Uint8Array());
+});
+
+test("oversized models fail on demand even when compressed", async () => {
+  const {weapons} = await indexPk3([pack("big.pk3", {
+    "models/weapons/z/z.md3":Buffer.alloc(8 * 1024 * 1024 + 1)
+  }, true)]);
+  await assert.rejects(weapons[0].bytes(), /8 MiB/);
 });

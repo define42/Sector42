@@ -6,6 +6,7 @@ struct Camera {
     cores: array<vec4f,3>,
     // x = imported, y = linear output, z = combat, w = weapon flash
     flags: vec4f,
+    shots: array<vec4f,8>,
 }
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var tiles: texture_2d_array<f32>;
@@ -33,7 +34,20 @@ fn vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
     @location(2) color: vec3f, @location(3) material: vec3f, @location(4) light_uv: vec2f) -> Pixel {
     var p = pos;
     var tint = color;
-    if material.z == -4. {
+    if material.z <= -6. {
+        let shot=camera.shots[u32(-material.z)-6u];
+        p=shot.xyz+pos*select(1.,4.*(5.5-shot.w),shot.w>=4.);
+        tint=vec3f(1.,0.46,0.07);
+        if shot.w==2. {tint=vec3f(0.2,0.72,1.);}
+        if shot.w==3. {tint=vec3f(0.34,1.,0.38);}
+        if shot.w==0. {p=vec3f(0.);}
+    } else if material.z == -5. {
+        let r = camera.cores[0].xyz;
+        let m = camera.cores[1];
+        let f = normalize(vec3f(camera.eye_time.x-r.x+0.00001,0.,camera.eye_time.z-r.z));
+        p = r + vec3f(f.z,0.,-f.x)*pos.x + vec3f(0.,pos.y,0.) + f*pos.z;
+        tint *= 1.36 + m.z*11. + m.y*max(pos.z,0.)*4.;
+    } else if material.z == -4. {
         let rival = camera.cores[0];
         let motion = camera.cores[1];
         let to_eye = camera.eye_time.xyz - rival.xyz;
@@ -63,6 +77,16 @@ fn vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
     return Pixel(camera.view_proj * vec4f(p,1.),uv,tint,material,p,light_uv);
 }
 
+@vertex
+fn pickup_vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
+    @location(2) color: vec3f, @location(3) material: vec3f,
+    @location(4) light_uv: vec2f, @location(5) center: vec3f) -> Pixel {
+    let a = camera.eye_time.w * 1.65 + center.x;
+    let xz = mat2x2f(cos(a),sin(a),-sin(a),cos(a))*pos.xz;
+    let p = center + vec3f(xz.x,pos.y+0.22+sin(a*2.0)*0.12,xz.y);
+    return Pixel(camera.view_proj * vec4f(p,1.),uv,color,vec3f(material.xy,-14.),p,light_uv);
+}
+
 const mist = vec3f(0.87,0.42,0.48);
 
 @fragment
@@ -71,6 +95,8 @@ fn pixel(v:Pixel) -> @location(0) vec4f {
     let offset = p-camera.eye_time.xyz;
     let dist = length(offset);
     let texel = textureSample(tiles, point_sampler, v.uv, i32(v.material.x+0.5)).rgb;
+    if v.material.z == -14. {return output_color((texel*1.25+vec3f(0.44))*v.color);}
+    if v.material.z == -5. {return output_color(texel*v.color + vec3f(0.08,0.03,0.025));}
     if v.material.z < 0. {return output_color(v.color);}
     var c = v.color * texel;
     if camera.flags.x > 0.5 {
@@ -101,6 +127,38 @@ fn pixel(v:Pixel) -> @location(0) vec4f {
         }
     }
     return output_color(c);
+}
+
+// The weapon stays in camera space. The row lengths of the world projection
+// give the viewport aspect even while the player turns or looks straight up.
+@vertex
+fn weapon_vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
+    @location(2) color: vec3f, @location(3) material: vec3f) -> Pixel {
+    let m = camera.view_proj;
+    let aspect = length(vec3f(m[0].y,m[1].y,m[2].y)) / length(vec3f(m[0].x,m[1].x,m[2].x));
+    let flash = clamp(camera.flags.w,0.,1.);
+    let pitch = 0.055 + flash*0.092;
+    let vertical = pos.y*cos(pitch) + pos.z*sin(pitch);
+    let forward = pos.z*cos(pitch) - pos.y*sin(pitch);
+    // Offset to the right, sighted slightly inward toward the crosshair.
+    let side = pos.x*cos(0.14) - forward*sin(0.14);
+    let depth = 0.52 + pos.x*sin(0.14) + forward*cos(0.14) - flash*0.052;
+    let x = side + mix(0.23,0.34,smoothstep(0.65,1.55,aspect));
+    let y = vertical - 0.20 + 0.004*sin(camera.eye_time.w*2.7);
+    // Letterbox toward the bottom on portrait screens without stretching.
+    let fit = min(1.,aspect/1.22);
+    let xy = vec2f(x/aspect,y)*1.5*fit - vec2f(0.,0.87*(1.-fit)*depth);
+    let clip = vec4f(xy,depth-0.05,depth);
+    return Pixel(clip,uv,color,material,pos,vec2f(0.));
+}
+
+@fragment
+fn weapon_pixel(v:Pixel) -> @location(0) vec4f {
+    let texel = textureSample(tiles,point_sampler,v.uv,i32(v.material.x+0.5));
+    let front = v.material.y;
+    let light = vec3f(0.98,1.,1.09)*v.color + vec3f(0.08,0.055,0.04);
+    let flare = min(1.,camera.flags.w)*(0.12 + 1.65*front*front*front);
+    return output_color(texel.rgb*light + vec3f(0.28,0.8,1.)*flare);
 }
 
 struct Sky {

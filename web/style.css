@@ -167,15 +167,17 @@ kbd + kbd { margin-left: -5px; }
   #weapon { left:51%; width:66%; height:25%; }
 }
 #actions { display: flex; flex-shrink: 0; align-items: center; gap: 12px; position: relative; }
-#skill {
-  display: flex; align-items: center; justify-content: end; gap: 10px;
+#options {
+  display: grid; gap: 8px;
   position: absolute; bottom: calc(100% + 12px); right: 0; width: max-content;
   color: #efeff5; font: bold 13px monospace; text-shadow: 0 1px 3px #000;
 }
-#difficulty {
+#options label { display: flex; align-items: center; justify-content: end; gap: 10px; }
+#options select {
   font: bold 14px Arial,sans-serif; padding: 8px; border-radius: 6px; border: 1px solid #ffffff50;
   background: #161720e6; pointer-events: auto; cursor: pointer; color: #fff;
 }
+#weaponSelect { max-width: 154px; }
 #next { pointer-events: auto; height: 46px; }
 #intro > div:first-child { min-width: 0; }
 #intro { gap: 22px; }
@@ -184,8 +186,10 @@ kbd + kbd { margin-left: -5px; }
 }
 @media (max-width: 590px) {
   #actions { flex-wrap: wrap; }
-  #skill { position: static; width: 100%; justify-content: start; }
+  #options { position: static; width: 100%; }
+  #options label { justify-content: space-between; }
 }
+#options:not(:has(> label:not([hidden]))) { display: none; }
 @media (max-width: 380px) {
   header { gap: 2px; padding: 0 6px; }
   #modes button, #load, #home { padding: 0 5px; }
@@ -194,3 +198,74 @@ kbd + kbd { margin-left: -5px; }
   .brand { display: none; }
   #modes button, #load, #home { padding: 0 4px; font-size: 11px; }
 }
+
+#arenaStart { pointer-events: auto; height: 54px; color: #ff955f; background: #101116eb; border-color: #ff753caa; }
+#arenaStart:hover, #arenaOpen:hover { color: #fff; background: #512817; }
+#arenaOpen { margin: 8px 0; width: 100%; justify-content: center; color: #ff955f; }
+#actor, #weaponSelect { width: 152px; }
+@media (max-width:780px) {
+  #arenaStart { height:46px; }
+}
+@media (max-height:490px) {
+  #options { position:static; width:100%; }
+  #actions { flex-direction:column; align-items:end; gap:6px; }
+  #options select { padding:4px; }
+}
+
+#inventory {
+  position:absolute; left:50%; bottom:16px; translate:-50% 0; z-index:1;
+  display:flex; gap:3px; padding:4px; background:#0b0c14d9; border-radius:6px;
+}
+#inventory span { color:#c9cbd4; border:1px solid transparent; padding:4px; border-radius:3px; font:bold 11px monospace; }
+#inventory canvas { display:inline-block; width:clamp(16px,2.3vw,32px); height:auto; vertical-align:middle; }
+#inventory .selected { color:white; background:#ff753c44; border-color:var(--orange); }
+@media (pointer:coarse), (max-width:560px) { #inventory {display:none;} }
+
+/* Arena pickups and power-up timers. Keep the centre clear for touch pause. */
+#protection, #rounds { display:flex; align-items:center; gap:7px; }
+#protection svg { width:20px; height:23px; color:#ffd377; stroke-width:2.4; }
+#rounds {
+  pointer-events:auto; background:transparent; padding:0 0 0 13px; border:0;
+  border-radius:0; height:auto; border-left:1px solid #ffffff44; text-transform:uppercase;
+  color:#cfd1dd; font:bold 12px monospace;
+}
+#ammo { color:#fff; font:italic 800 24px/1 Tomorrow,sans-serif; }
+#ammo.empty { color:#ff7855; }
+#wave, #botArmor { display:block; text-align:right; }
+#botArmor { color:#ffd377; font:bold 12px monospace; }
+#powers {
+  position:absolute; top:82px; right:24px;
+  display:flex; gap:5px; font:bold 13px monospace; text-transform:uppercase;
+}
+#powers b { border-radius:4px; background:#10121aeb; padding:6px 9px; border:1px solid; }
+#quad { color:#73e5ff; }
+#regen { color:#ff967a; }
+#haste { color:#ffe669; }
+
+@media (max-width:780px), (max-height:490px) {
+  #vitals, #tally { top:12px; font-size:16px; padding:6px; gap:5px; }
+  #vitals { left:9px; }
+  #vitals:has(#protection:not([hidden])) {
+    display:grid; grid-template-columns:auto 1fr auto; width:124px; column-gap:3px;
+  }
+  #vitals span { font-size:19px; }
+  #tally { right:9px; }
+  #wave, #botArmor { font-size:10px; }
+  #protection { gap:3px; }
+  #protection svg { width:14px; height:16px; }
+  #rounds {
+    border:0; border-top:1px solid #ffffff44; font-size:10px;
+    grid-column:1 / -1; justify-content:space-between; padding:4px 0 0;
+  }
+  #ammo { font-size:15px; }
+  #powers { right:9px; top:56px; gap:4px; font-size:10px; }
+  #powers b { padding:3px 4px; }
+}
+@media (max-width:440px) {
+  .battling #notice { top:max(82px,18%); font-size:13px; padding:6px 9px; }
+}
+@media (max-height:490px) {
+  .battling #notice { top:65px; font-size:12px; padding:5px 8px; }
+}
+
+#inventory .unavailable { opacity:0.36; filter:grayscale(0.85); }

@@ -1,12 +1,15 @@
 //! Single-player skirmish. The rival shares the player's movement and world
-//! collision. A short-range search plans around obstacles without an AAS file.
+//! collision. Use AAS routes where available, with local search as fallback.
 use crate::{
+    aas::Navigation,
+    arsenal::{Arsenal, Weapon},
     combat::{Arena, HIT, HURT, KILL, SHOT},
+    items::{Inventory, Item},
     walk::{Walker, raw},
 };
 use glam::{Vec3, vec3};
 use sector42_physics::Player;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, rc::Rc};
 
 pub const LIMIT: u8 = 5;
 pub const LOST_POINT: u8 = 32;
@@ -32,9 +35,12 @@ impl Body {
             Self::Station(p) => p.eye(),
         }
     }
-    fn step(&mut self, arena: &Arena, dt: f32, wish: Vec3) {
+    fn step(&mut self, arena: &Arena, dt: f32, wish: Vec3, jump: bool, haste: bool) {
         match self {
-            Self::Map(w) => w.update(dt, wish, false, false, arena.hulls.unwrap()),
+            Self::Map(w) => {
+                w.haste = haste;
+                w.update(dt, wish, false, jump, arena.hulls.unwrap());
+            }
             Self::Station(p) => p.update(dt, wish, false, false, arena.boxes),
         }
     }
@@ -169,7 +175,29 @@ fn spawn(arena: &Arena, eye: Vec3, aim: Vec3, round: u8) -> Vec3 {
     best.unwrap_or_else(|| detour(arena, eye, eye + forward * 5.))
 }
 
+/// Interpolated OpenArena character settings for the selected skill.
+#[derive(Clone, Copy)]
+pub struct Profile {
+    pub attack: f32,
+    pub accuracy: f32,
+    pub reaction: f32,
+    pub aggression: f32,
+    pub jumper: f32,
+}
+
 pub struct Duel {
+    pub arena_mode: bool,
+    pub items: Vec<Item>,
+    pub pickup: Option<&'static str>,
+    pub inventory: Inventory,
+    pub starter: Weapon,
+    pub rival: Inventory,
+    pub rival_gun: Arsenal,
+    navigation: Option<Rc<Navigation>>,
+    pub profile: Profile,
+    jump_in: f32,
+    burst: f32,
+    chase: Vec3,
     pub health: u8,
     pub points: u8,
     pub rival_points: u8,
@@ -180,10 +208,12 @@ pub struct Duel {
     target: Vec3,
     last_aim: Vec3,
     rethink: f32,
-    reload: f32,
+    pub arsenal: crate::arsenal::Arsenal,
     fire_in: f32,
     time: f32,
     hidden: f32,
+    stalled: f32,
+    retries: u8,
     stride: f32,
     muzzle: f32,
     hit: f32,
@@ -194,6 +224,24 @@ pub struct Duel {
 impl Duel {
     pub fn new(difficulty: u8) -> Self {
         Self {
+            arena_mode: false,
+            items: Vec::new(),
+            pickup: None,
+            inventory: Inventory::default(),
+            starter: Weapon::Machine,
+            rival: Inventory::default(),
+            rival_gun: Arsenal::default(),
+            navigation: None,
+            profile: Profile {
+                attack: 0.75,
+                accuracy: 0.75,
+                reaction: 13. / 6.,
+                aggression: 0.75,
+                jumper: 2. / 3.,
+            },
+            jump_in: 0.,
+            burst: 0.,
+            chase: Vec3::ZERO,
             skill: difficulty.clamp(1, 5) as f32,
             health: 100,
             points: 0,
@@ -204,16 +252,42 @@ impl Duel {
             target: Vec3::ZERO,
             last_aim: Vec3::ZERO,
             rethink: 0.,
-            reload: 0.,
+            arsenal: Default::default(),
             fire_in: 0.,
             time: 0.,
             hidden: 0.,
+            stalled: 0.,
+            retries: 0,
             stride: 0.,
             muzzle: 0.,
             hit: 0.,
             respawn: 0.,
             hazard: 0.,
         }
+    }
+    pub fn enable_arena(&mut self, hulls: &sector42_bsp::Hulls, nav: Option<Rc<Navigation>>) {
+        self.arena_mode = true;
+        self.items = Item::place(hulls);
+        self.navigation = nav;
+        self.arsenal.weapon = self.starter;
+        self.rival_gun.weapon = Weapon::Machine;
+    }
+    pub fn equip(&mut self, id: &str) {
+        let w = Weapon::from_id(id);
+        if self.arena_mode && self.time == 0. {
+            self.starter = w;
+            self.inventory = Inventory::default();
+            self.inventory.starter(w);
+        }
+        if !self.arena_mode || self.inventory.ready(w) {
+            self.arsenal.weapon = w;
+        }
+    }
+    #[cfg(test)]
+    pub fn visible_to(&self, eye: Vec3, hulls: &sector42_bsp::Hulls) -> bool {
+        self.body
+            .as_ref()
+            .is_some_and(|bot| hulls.trace(false, raw(eye), raw(bot.eye())).fraction >= 1.)
     }
     pub fn complete(&self) -> bool {
         self.points == LIMIT || self.rival_points == LIMIT
@@ -225,13 +299,19 @@ impl Duel {
         let v = bot.eye() - eye;
         v.x.atan2(-v.z) - yaw
     }
-    pub fn camera(&self, data: &mut [[f32; 4]; 13]) {
+    pub fn camera(&self, data: &mut [[f32; 4]; 21]) {
         if let Some(body) = &self.body {
             data[9] = body.eye().extend(1.).to_array();
             data[10] = [self.stride, self.muzzle, self.hit, self.time];
         }
         data[12][2] = 2.;
-        data[12][3] = ((self.reload - 0.07) * 8.).max(0.);
+        data[12][3] = self.arsenal.flash;
+        if self.rival_gun.projectiles() {
+            self.arsenal.camera(&mut data[13..17]);
+            self.rival_gun.camera(&mut data[17..]);
+        } else {
+            self.arsenal.camera(&mut data[13..]);
+        }
     }
     fn point(&mut self, won: bool) {
         if won {
@@ -243,22 +323,102 @@ impl Duel {
         }
         self.body = None;
         self.respawn = 1.15;
+        self.retries = 0;
+        self.arsenal.reset();
+        self.rival_gun.reset();
+        self.burst = 0.;
     }
     pub fn fall(&mut self) {
         self.events = 0;
+        self.pickup = None;
         if self.body.is_some() && !self.complete() {
             self.health = 0;
             self.point(false);
         }
     }
+    // The bot fires real swept rounds and leads its aim through a delayed
+    // view of the target. Cover blocks both tracking and new bursts.
+    fn attack(&mut self, dt: f32, arena: &Arena, bot: Vec3, eye: Vec3, visible: bool) {
+        use Weapon::*;
+        let profile = self.profile;
+        if visible {
+            if self.hidden > 0. {
+                // Brake on acquiring sight of the target instead of following
+                // the previous AAS waypoint past a narrow opening.
+                self.rethink = 0.;
+                self.target = bot;
+            }
+            self.chase = eye;
+            self.hidden = 0.;
+            self.fire_in -= dt;
+            let response = 2. + profile.accuracy * 7.;
+            self.last_aim = self.last_aim.lerp(eye, 1. - (-dt * response).exp());
+            if self.fire_in <= 0. {
+                let dist = eye.distance(bot);
+                let choices = if dist < 5. {
+                    [Shotgun, Lightning, Plasma, Rail, Machine, Gauntlet]
+                } else {
+                    [Rail, Bfg, Rocket, Plasma, Lightning, Machine]
+                };
+                self.rival_gun.weapon = choices
+                    .into_iter()
+                    .find(|&w| self.rival.ready(w))
+                    .unwrap_or(Gauntlet);
+                self.burst = 0.18 + profile.attack * 0.27;
+                self.fire_in = self.burst + 0.95 - profile.attack * 0.6;
+            }
+        } else {
+            self.fire_in = self.fire_in.max(0.22 + profile.reaction * 0.18);
+            self.burst = 0.;
+            self.hidden += dt;
+        }
+        let forward = self.last_aim - bot;
+        let spread = (1. - profile.accuracy) * 0.13 + 0.008;
+        let jitter = vec3(
+            (self.time * 10.).sin(),
+            (self.time * 8.).cos() * 0.55,
+            (self.time * 13.).cos(),
+        );
+        let chest = eye - Vec3::Y * 0.42;
+        let drop = if arena.cast(bot, chest) == 1. {
+            0.42
+        } else {
+            0.
+        };
+        let target = forward - Vec3::Y * drop + jitter * spread * forward.length().min(9.);
+        let gun = self.rival_gun.weapon;
+        let fire = self.burst > 0. && self.rival.ready(gun);
+        self.burst -= dt;
+        let (mut damage, recoil) =
+            self.rival_gun
+                .update(dt, arena, bot, target.normalize_or_zero(), eye, fire);
+        if self.rival_gun.shot {
+            self.rival.take_shot(gun);
+            self.events |= RETURN_FIRE;
+            self.muzzle = 0.14;
+        }
+        if self.rival.quad > 0. {
+            damage = damage.saturating_mul(3);
+        }
+        if damage > 0 {
+            self.health = self.health.saturating_sub(self.inventory.absorb(damage));
+            self.events |= HURT;
+        }
+        self.rival_health = self.rival_health.saturating_sub(self.rival.absorb(recoil));
+    }
     // Return true if the player needs to be placed back at the start.
     pub fn update(&mut self, dt: f32, arena: &Arena, eye: Vec3, dir: Vec3, firing: bool) -> bool {
         self.events = 0;
+        self.pickup = None;
         if self.complete() {
             return false;
         }
         self.time += dt;
-        self.reload = (self.reload - dt).max(0.);
+        self.jump_in -= dt;
+        for item in &mut self.items {
+            item.remaining = (item.remaining - dt).max(0.);
+        }
+
         self.muzzle = (self.muzzle - dt).max(0.);
         self.hit = (self.hit - dt).max(0.);
         if self.body.is_none() {
@@ -266,14 +426,32 @@ impl Duel {
             if self.respawn > 0. {
                 return false;
             }
-            let p = spawn(arena, eye, dir, self.points + self.rival_points);
+            let p = spawn(
+                arena,
+                eye,
+                dir,
+                self.points + self.rival_points + self.retries,
+            );
+            self.stalled = 0.;
             self.body = Some(Body::new(arena.hulls.is_some(), p));
             // Relocating a stuck bot is not a new round.
             if self.health == 0 || self.rival_health == 0 {
                 self.health = 100;
                 self.rival_health = 100;
+                if self.arena_mode {
+                    self.inventory = Inventory::default();
+                    self.inventory.starter(self.starter);
+                    self.arsenal.weapon = self.starter;
+                    self.rival = Inventory::default();
+                    self.rival_gun.weapon = Weapon::Machine;
+                }
             }
-            self.fire_in = 2.2 - 0.24 * self.skill;
+            self.fire_in = if self.arena_mode {
+                0.5 + self.profile.reaction * 0.55
+            } else {
+                2.2 - 0.24 * self.skill
+            };
+            self.chase = eye;
             self.last_aim = eye;
             self.rethink = 0.;
             self.hidden = 0.;
@@ -281,29 +459,46 @@ impl Duel {
         let bot = self.body.as_ref().unwrap().eye();
         let delta = eye - bot;
         let visible = arena.cast(bot, eye) == 1.;
-        if firing && self.reload <= 0. {
+        if self.arena_mode {
+            self.inventory.tick(dt, &mut self.health);
+            self.rival.tick(dt, &mut self.rival_health);
+            self.pickup = self
+                .inventory
+                .collect(&mut self.items, &mut self.health, eye, arena);
+            self.rival
+                .collect(&mut self.items, &mut self.rival_health, bot, arena);
+        }
+        self.arsenal.haste = self.inventory.haste > 0.;
+        self.rival_gun.haste = self.rival.haste > 0.;
+        let weapon = self.arsenal.weapon;
+        let (mut damage, recoil) = self.arsenal.update(
+            dt,
+            arena,
+            eye,
+            dir,
+            bot,
+            firing && (!self.arena_mode || self.inventory.ready(weapon)),
+        );
+        if self.inventory.quad > 0. {
+            damage = damage.saturating_mul(3);
+        }
+        if self.arena_mode && self.arsenal.shot {
+            self.inventory.take_shot(weapon);
+        }
+        if self.arsenal.shot {
             self.events |= SHOT;
-            self.reload = 0.19;
-            let wall = arena.cast(eye, eye + dir * 80.) * 80.;
-            // Sphere chain follows the helmet, torso and legs.
-            for (height, radius, damage) in [
-                (0., 0.28, 50),
-                (-0.49, 0.44, 34),
-                (-1.04, 0.37, 26),
-                (-1.39, 0.31, 26),
-            ] {
-                let v = bot + Vec3::Y * height - eye;
-                let t = v.dot(dir);
-                if t > 0. && t < wall && (v - t * dir).length_squared() < radius * radius {
-                    self.rival_health = self.rival_health.saturating_sub(damage);
-                    self.hit = 0.12;
-                    self.events |= HIT;
-                    if self.rival_health == 0 {
-                        self.point(true);
-                        return false;
-                    }
-                    break;
-                }
+        }
+        if recoil > 0 {
+            self.health = self.health.saturating_sub(self.inventory.absorb(recoil));
+            self.events |= HURT;
+        }
+        if damage > 0 {
+            self.rival_health = self.rival_health.saturating_sub(self.rival.absorb(damage));
+            self.hit = 0.12;
+            self.events |= HIT;
+            if self.rival_health == 0 {
+                self.point(true);
+                return false;
             }
         }
         self.hazard -= dt;
@@ -316,7 +511,13 @@ impl Duel {
             self.events |= HURT;
         }
         self.rethink -= dt;
-        if visible {
+        if self.arena_mode {
+            self.attack(dt, arena, bot, eye, visible);
+            if self.rival_health == 0 {
+                self.point(true);
+                return false;
+            }
+        } else if visible {
             self.hidden = 0.;
             self.fire_in -= dt;
             if self.fire_in <= 0. {
@@ -341,29 +542,106 @@ impl Duel {
             self.point(false);
             return true;
         }
-        if self.hidden > 9. || bot.y < eye.y - 48. {
+        if self.arena_mode {
+            self.stalled = if self.events & (HIT | HURT) != 0 {
+                0.
+            } else {
+                self.stalled + dt
+            };
+        }
+        if self.hidden > 9. || bot.y < eye.y - 48. || self.stalled > 10. {
+            self.retries = (self.retries + 1) % 5;
             // Recover from disconnected platforms and missing scripted lifts.
             self.body = None;
             self.respawn = 0.6;
             return false;
         }
+        let mut jump = false;
         if self.rethink <= 0. {
             self.rethink = if visible { 0.19 } else { 0.45 };
             let forward = delta.with_y(0.).normalize_or_zero();
-            if visible {
+            let supply = if self.arena_mode && self.stalled < 3. && self.health > 30 {
+                let radius = if !visible || self.rival_health < 45 {
+                    17.
+                } else {
+                    6. - self.profile.aggression * 3.
+                };
+                Item::goal(&self.items, &self.rival, self.rival_health, bot, radius)
+            } else {
+                None
+            };
+            let supply = supply.filter(|&p| {
+                !visible
+                    || (arena.cast(bot, p) == 1.
+                        && arena.cast(p, eye) == 1.
+                        && (p.y - bot.y).abs() < 1.)
+            });
+            if self.arena_mode && (!visible || supply.is_some() || self.stalled > 4.) {
+                let goal = supply.unwrap_or(if self.hidden < 2. { self.chase } else { eye });
+                if let Some((target, leap)) =
+                    self.navigation.as_ref().and_then(|nav| nav.next(bot, goal))
+                {
+                    self.rethink = 0.1;
+                    self.target = target;
+                    jump = leap;
+                } else {
+                    self.target = detour(arena, bot, goal);
+                }
+            } else if visible {
                 let lateral = forward.cross(Vec3::Y) * (self.time * 1.9).sin();
-                let step = forward * (delta.length() - 6.).clamp(-1., 1.) + lateral * 0.85;
-                self.target = adjacent(arena, bot, step.clamp_length_max(1.) * 0.92).unwrap_or(bot);
+                let distance = if self.arena_mode {
+                    if self.jump_in <= 0.
+                        && self.profile.jumper > 0.
+                        && self.muzzle > 0.
+                        && self.time > 2.
+                    {
+                        jump = true;
+                        self.jump_in = 2.8 / self.profile.jumper;
+                    }
+                    match self.rival_gun.weapon {
+                        Weapon::Gauntlet => 0.6,
+                        Weapon::Shotgun => 3.,
+                        Weapon::Rail | Weapon::Rocket => 10.,
+                        _ => 8. - 3. * self.profile.aggression,
+                    }
+                } else {
+                    6.
+                };
+                let step = forward * (delta.length() - distance).clamp(-1., 1.) + lateral * 0.85;
+                let step = step.clamp_length_max(1.) * 0.92;
+                self.target = adjacent(arena, bot, step)
+                    .filter(|&p| {
+                        !self.arena_mode
+                            || (arena.cast(p, eye) == 1.
+                                && adjacent(arena, p, step * 0.7)
+                                    .is_some_and(|q| arena.cast(q, eye) == 1.))
+                    })
+                    .unwrap_or(bot);
+                jump &= self.target != bot;
+                if self.arena_mode
+                    && self.fire_in > 0.
+                    && self.rival_gun.weapon != Weapon::Gauntlet
+                    && (self.health <= 30 || self.stalled > 1.)
+                {
+                    self.target = bot;
+                    jump = false;
+                }
             } else {
                 self.target = detour(arena, bot, eye);
             }
         }
-        let speed = 0.34 + 0.1 * self.skill;
+        let speed = if jump {
+            1.
+        } else if self.arena_mode {
+            0.35 + 0.55 * self.profile.attack
+        } else {
+            0.34 + 0.1 * self.skill
+        };
         let to_target = (self.target - bot).with_y(0.);
         let max_speed = to_target.length() / (dt.max(0.001) * 6.);
         let wish = to_target.normalize_or_zero() * speed.min(max_speed);
         let body = self.body.as_mut().unwrap();
-        body.step(arena, dt, wish);
+        body.step(arena, dt, wish, jump, self.rival.haste > 0.);
         self.stride += body.eye().distance(bot) * 4.8;
         false
     }

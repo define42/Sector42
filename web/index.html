@@ -35,7 +35,9 @@
       <div class="row"><select id="level"></select><button id="switch">Open</button></div>
     </div>
     <h3>OpenArena</h3>
-    <p>Select the <strong>PK3</strong> files together from your <strong>baseoa</strong> folder. Include maps and textures. A standalone BSP also works with fallback textures.</p>
+    <button id="arenaOpen">Play included arenas</button>
+    <p class="fine"><a href="pkg/oa/credits.txt" target="_blank" rel="noopener">Credits and licenses</a> · <a href="https://github.com/define42/Sector42/tree/main/games/openarena" target="_blank" rel="noopener">Original packs</a></p>
+    <p>Select your local <strong>PK3</strong> files together. Include maps, textures and optional weapon models. You can also load a weapon pack on its own.</p>
     <h3>Quake</h3>
     <p>Select <strong>pak0.pak</strong> and <strong>pak1.pak</strong> together from your local id1 folder, or choose a single BSP.</p>
     <h3>LibreQuake</h3>
@@ -47,11 +49,23 @@
   <main>
     <canvas aria-label="First-person 3D viewport"></canvas>
     <div id="battle" hidden>
+      <div id="inventory" hidden></div>
       <div id="weapon"><img src="pulse.svg" alt=""><i></i></div>
       <div id="damage"></div>
       <div id="radar"><b>▲</b></div>
-      <div id="vitals"><span>+</span><b id="hp">100</b></div>
-      <div id="tally"><span id="wave">WAVE 1 / 3</span><b id="kills">0 / 9</b></div>
+      <div id="vitals">
+        <span>+</span><b id="hp">100</b>
+        <div id="protection" hidden>
+          <svg viewBox="0 0 20 24" role="img" aria-label="Armor"><path d="M10 2 18 5V11Q18 17 10 22Q2 17 2 11V5Z M10 6V17"/></svg>
+          <b id="armor">0</b>
+        </div>
+        <button id="rounds" aria-label="Ammo, switch weapon" title="Switch weapon" hidden>Ammo <b id="ammo">0</b></button>
+      </div>
+      <div id="tally">
+        <div><span id="wave">WAVE 1 / 3</span><span id="botArmor" hidden></span></div>
+        <b id="kills">0 / 9</b>
+      </div>
+      <div id="powers"><b id="quad" hidden></b><b id="regen" hidden></b><b id="haste" hidden></b></div>
     </div>
     <div id="hud" hidden>
       <span id="counter"><svg viewBox="0 0 20 24"><path fill="#94ffff" d="M10 0 19 12 10 24 1 12Z"/><path fill="#03bdda" d="m10 24 9-12-9 3-9-3Z"/><path fill="#32e7f2" d="m10 0 9 12-9 3Z"/></svg><b id="score">0</b> / 3</span>
@@ -66,15 +80,31 @@
         <p id="objective">Collect all 3 energy cores as fast as you can.</p>
       </div>
       <div id="actions">
-        <label id="skill" hidden>Bot skill
-          <select id="difficulty">
-            <option value="1">1 · Rookie</option>
-            <option value="2">2 · Scout</option>
-            <option value="3" selected>3 · Regular</option>
-            <option value="4">4 · Veteran</option>
-            <option value="5">5 · Expert</option>
-          </select>
-        </label>
+        <div id="options">
+          <label id="opponent" hidden>Opponent
+            <select id="actor">
+              <option value="skelebot">Skelebot</option>
+              <option value="gargoyle">Gargoyle</option>
+              <option value="merman">Merman</option>
+              <option value="smarine">Space Marine</option>
+            </select>
+          </label>
+          <label id="model" hidden>Weapon
+            <select id="weaponSelect" title="Select weapon or press Q during combat">
+              <option value="">Pulse rifle</option>
+            </select>
+          </label>
+          <label id="skill" hidden>Bot skill
+            <select id="difficulty">
+              <option value="1">1 · Rookie</option>
+              <option value="2">2 · Scout</option>
+              <option value="3" selected>3 · Regular</option>
+              <option value="4">4 · Veteran</option>
+              <option value="5">5 · Expert</option>
+            </select>
+          </label>
+        </div>
+        <button id="arenaStart" disabled>Play OpenArena</button>
         <button id="next" hidden>Next map</button>
         <button id="play" disabled>
           <svg viewBox="0 0 20 20"><path d="M4 2v16l13-8Z" fill="currentColor"/></svg>
@@ -95,7 +125,7 @@
     <span><svg viewBox="0 0 20 24"><rect x="3" y="1" width="14" height="22" rx="7"/><path d="M10 6v3"/></svg> Look</span>
     <span id="fireHint" hidden><kbd>F</kbd> Fire</span>
     <span><kbd>Space</kbd><abbr id="jumptext">Jump</abbr></span>
-    <span><kbd>Shift</kbd> Sprint</span>
+    <span><kbd>Shift</kbd> <span id="pace">Sprint</span></span>
     <span><kbd>R</kbd> Restart</span>
     <span><kbd>Esc</kbd> Pause</span>
   </footer>

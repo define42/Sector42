@@ -10,5 +10,11 @@
 !web/*.js
 !web/*.css
 !web/*.svg
+!web/armory/index.json
+!web/armory/weapons.pk3
 !web/fonts/
 !nginx.conf
+
+!tools/arenas.py
+!tools/bundle_weapons.py
+!games/openarena/*.pk3

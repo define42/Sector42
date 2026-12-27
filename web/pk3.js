@@ -3,10 +3,13 @@
 import { directory, extract } from "./archive.js";
 
 const MiB = 1024 * 1024;
-const tileSize = 128 * 128 * 4;
+
 const mapPath = /^maps\/[^/]+\.bsp$/i;
+const aasPath = /^maps\/[^/]+\.aas$/i;
 const materials = /^scripts\/[^/]+\.shader$/i;
 const imageType = /\.(tga|jpe?g|png)$/i;
+const weaponPath = /^models\/weapons2?\/([a-z0-9][a-z0-9_-]{0,62})\/\1(_barrel)?\.md3$/i;
+const weaponSound = /^sound\/weapons\/[a-z0-9_-]+\/[a-z0-9_-]+\.wav$/i;
 const unpack = async entry => new Uint8Array(await (await extract(entry)).arrayBuffer());
 
 export async function indexPk3(files) {
@@ -19,7 +22,8 @@ export async function indexPk3(files) {
       pathBytes += entry.original.length;
       if (++total > 65536 || pathBytes > 8 * MiB) throw Error("PK3 directory too large.");
       entries.set(entry.path.toLowerCase(), entry);
-    }, (_, path) => mapPath.test(path) || materials.test(path) || imageType.test(path));
+    }, (_, path) => mapPath.test(path) || aasPath.test(path) || materials.test(path) || imageType.test(path)
+      || weaponPath.test(path) || weaponSound.test(path));
   }
   const levels = [];
   for (const [path, entry] of entries) {
@@ -27,6 +31,10 @@ export async function indexPk3(files) {
     if (levels.length >= 512) throw Error("Select up to 512 PK3 maps.");
     levels.push({
       label: entry.name.slice(0, -4) + " · " + entry.file.name,
+      async navigation() {
+        const nav = entries.get(path.slice(0,-4)+".aas");
+        return nav && nav.size <= 32 * MiB ? unpack(nav) : new Uint8Array();
+      },
       async bytes() {
         if (entry.size > 192 * MiB) throw Error("BSP exceeds 192 MiB.");
         return unpack(entry);
@@ -34,8 +42,10 @@ export async function indexPk3(files) {
     });
   }
   let shaders;
-  async function tiles(names) {
-    if (names.length > 256) throw Error("Too many map textures.");
+  async function tiles(names, side = 128) {
+    if (![128,256].includes(side)) throw Error("Invalid tile size");
+    const tileSize = side * side * 4;
+    if (names.length > 256) throw Error("Too many textures.");
     shaders ??= await readMaterials(entries);
     const atlas = new Uint8Array(names.length * tileSize);
     const seen = new Map();
@@ -43,7 +53,8 @@ export async function indexPk3(files) {
     for (const [i, name] of names.entries()) {
       const offset = i * tileSize;
       const tile = atlas.subarray(offset, offset + tileSize);
-      const entry = shaders.get(name.replace(imageType, "")) || image(entries, name);
+      const key = name.toLowerCase().replaceAll("\\", "/").replace(imageType, "");
+      const entry = shaders.get(key) || image(entries, name);
       if (entry && seen.has(entry)) {
         const previous = seen.get(entry);
         atlas.copyWithin(offset, previous, previous + tileSize);
@@ -65,7 +76,89 @@ export async function indexPk3(files) {
     }
     return atlas;
   }
-  return { levels, tiles };
+  return { levels, tiles, weapons: weaponIndex(entries) };
+}
+
+// Known firing cues use short filenames unrelated to the model stem. Custom
+// packs can supply sound/weapons/<id>/fire.wav or <id>_fire.wav instead.
+const firingCues = new Map([
+  ["bfg", ["BFG", "bfg/bfg_fire"]],
+  ["gauntlet", ["Gauntlet", "melee/fstatck"]],
+  ["grapple", ["Grapple", "grapple/grapfire"]],
+  ["grenadel", ["Grenade launcher", "grenade/grenlf1a"]],
+  ["lightning", ["Lightning gun", "lightning/lg_fire"]],
+  ["machinegun", ["Machine gun", "machinegun/machgf1b"]],
+  ["nailgun", ["Nailgun", "nailgun/wnalfire"]],
+  ["plasma", ["Plasma gun", "plasma/hyprbf1a"]],
+  ["proxmine", ["Proximity mine", "proxmine/wstbfire"]],
+  ["railgun", ["Railgun", "railgun/railgf1a"]],
+  ["rocketl", ["Rocket launcher", "rocket/rocklf1a"]],
+  ["shotgun", ["Shotgun", "shotgun/sshotf1b"]],
+  ["vulcan", ["Vulcan", "vulcan/vulcanf1b"]]
+]);
+
+function weaponIndex(entries) {
+  const weapons = new Map();
+  for (const [path, entry] of entries) {
+    const match = weaponPath.exec(path);
+    if (!match || match[2]) continue;
+    const id = match[1];
+    if (weapons.has(id) && path.startsWith("models/weapons/")) continue;
+    const barrel = entries.get(path.slice(0, -4) + "_barrel.md3");
+    const [label, cue] = firingCues.get(id) ?? [
+      id[0].toUpperCase() + id.slice(1).replace(/[_-]+/g, " "), ""
+    ];
+    const sound = entries.get("sound/weapons/" + id + "/fire.wav")
+      || entries.get("sound/weapons/" + id + "/" + id + "_fire.wav")
+      || entries.get("sound/weapons/" + cue + ".wav");
+    weapons.set(id, {
+      id, label,
+      bytes: () => modelBytes(entry),
+      barrel: () => modelBytes(barrel),
+      async sound() {
+        if (!sound || sound.size > MiB) return new Uint8Array();
+        const wav = await unpack(sound);
+        return shortPcm(wav) ? wav : new Uint8Array();
+      }
+    });
+    if (weapons.size > 256) throw Error("Select up to 256 weapon models.");
+  }
+  return [...weapons.values()].sort((a,b) => a.id.localeCompare(b.id, "en"));
+}
+
+async function modelBytes(entry) {
+  if (!entry) return new Uint8Array();
+  if (entry.size > 8 * MiB) throw Error("Weapon MD3 exceeds 8 MiB.");
+  return unpack(entry); // The engine validates MD3 structure before rendering.
+}
+
+// Only pass short uncompressed firing effects to the browser's audio decoder.
+// WAV files can contain optional metadata chunks before the sample data.
+function shortPcm(bytes) {
+  const view = new DataView(bytes.buffer);
+  if (bytes.length < 44 || view.getUint32(0) !== 0x52494646 || view.getUint32(8) !== 0x57415645
+      || view.getUint32(4, true) + 8 !== bytes.length) return false;
+  let bytesPerSecond = 0, frameSize = 0, found = false;
+  for (let p = 12; p + 8 <= bytes.length;) {
+    const chunk = view.getUint32(p), size = view.getUint32(p+4, true);
+    p += 8;
+    if (p + size > bytes.length) return false;
+    if (chunk === 0x666d7420) { // fmt
+      if (bytesPerSecond || size < 16 || view.getUint16(p, true) !== 1) return false;
+      const channels = view.getUint16(p+2, true), rate = view.getUint32(p+4, true);
+      const bits = view.getUint16(p+14, true);
+      if (![1,2].includes(channels) || ![8,16].includes(bits) || rate < 8000 || rate > 96000) return false;
+      frameSize = channels * bits / 8;
+      bytesPerSecond = rate * frameSize;
+      if (view.getUint16(p+12, true) !== frameSize || view.getUint32(p+8, true) !== bytesPerSecond) return false;
+    }
+    if (chunk === 0x64617461) { // data
+      if (found || !size || size > 4 * bytesPerSecond || size % frameSize) return false;
+      found = true;
+    }
+    p += size + (size & 1);
+  }
+  return found;
 }
 
 function image(entries, path) {
@@ -156,13 +249,14 @@ async function decodeImage(data, tile, budget) {
       p += size;
     }
   }
-  const bitmap = await createImageBitmap(new Blob([data]), {resizeWidth:128, resizeHeight:128});
+  const side = Math.sqrt(tile.length/4);
+  const bitmap = await createImageBitmap(new Blob([data]), {resizeWidth:side, resizeHeight:side});
   try {
     const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 128;
+    canvas.width = canvas.height = side;
     const ctx = canvas.getContext("2d");
-    ctx.drawImage(bitmap, 0, 0, 128, 128);
-    tile.set(ctx.getImageData(0, 0, 128, 128).data);
+    ctx.drawImage(bitmap, 0, 0, side, side);
+    tile.set(ctx.getImageData(0, 0, side, side).data);
   } finally { bitmap.close(); }
 }
 
@@ -197,17 +291,18 @@ function decodeTga(data, tile, budget) {
   }
   check(pixels.length >= w * h * stride);
   const source = indexed ? data : pixels;
-  for (let y = 0; y < 128; y++) {
-    const sy = Math.floor(((flags & 32 ? y : 127-y) + 0.5) * h / 128);
-    for (let x = 0; x < 128; x++) {
-      const sx = Math.floor(((flags & 16 ? 127-x : x) + 0.5) * w / 128);
+  const side = Math.sqrt(tile.length/4);
+  for (let y = 0; y < side; y++) {
+    const sy = Math.floor(((flags & 32 ? y : side-1-y) + 0.5) * h / side);
+    for (let x = 0; x < side; x++) {
+      const sx = Math.floor(((flags & 16 ? side-1-x : x) + 0.5) * w / side);
       let src = (sy*w + sx) * stride;
       if (indexed) {
         const index = pixels[src] - first;
         check(index >= 0 && index < colors);
         src = palette + index * channels;
       }
-      const dst = (y*128 + x) * 4;
+      const dst = (y*side + x) * 4;
       tile[dst] = source[src + (grayscale ? 0 : 2)];
       tile[dst+1] = source[src + (grayscale ? 0 : 1)];
       tile[dst+2] = source[src];
@@ -217,11 +312,12 @@ function decodeTga(data, tile, budget) {
 }
 
 function missing(name, tile) {
+  const side = Math.sqrt(tile.length/4);
   let hash = 0;
   for (const c of name) hash = Math.imul(hash, 31) + c.charCodeAt(0);
-  for (let y = 0; y < 128; y++) {
-    for (let x = 0; x < 128; x++) {
-      const p = (y*128+x)*4;
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      const p = (y*side+x)*4;
       const base = x < 2 || y < 2 ? 65 : 116 + ((x ^ y) & 7);
       tile[p] = base + (hash & 31);
       tile[p+1] = base + ((hash >> 5) & 31);

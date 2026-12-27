@@ -2,12 +2,14 @@
 //! All offsets and indices are checked before use. Limits also bound expansion
 //! when many faces or texture entries alias the same input bytes.
 
+mod arena;
 mod collision;
 mod entities;
 pub mod ibsp;
 mod lightmap;
 mod texture;
 
+pub use arena::Pickup;
 pub use collision::{Hulls, Trace};
 
 #[derive(Debug)]
