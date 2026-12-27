@@ -33,6 +33,7 @@ struct Mesh {
 enum Source<'a> {
     World(&'a Scene),
     Weapon(&'a [Vertex], &'a [u8]),
+    View(&'a [Vertex], &'a [u8]),
 }
 
 type Camera = [[f32; 4]; 21];
@@ -301,32 +302,34 @@ impl Renderer {
     }
 
     pub fn install_weapon(&mut self, mut vertices: Vec<Vertex>, tiles: &[u8]) {
-        // Fit the combined mesh and barrel once, independently of authoring
-        // origin. The model's rear and top anchor the first-person projection.
-        let mut low = Vec3::splat(f32::INFINITY);
-        let mut high = Vec3::splat(f32::NEG_INFINITY);
-        for vertex in &vertices {
-            let p = Vec3::from_array(vertex.pos);
-            low = low.min(p);
-            high = high.max(p);
-        }
-        let size = high - low;
-        let span = size.x.max(2.4 * size.y).max(1.45 * size.z).max(0.001);
-        for vertex in &mut vertices {
-            let [x, y, z] = vertex.pos;
-            vertex.pos = [
-                ((high.y + low.y) * 0.5 - y) / span,
-                (z - high.z) / span,
-                (x - low.x) / span,
-            ];
-            vertex.surface[1] = (x - low.x) / size.x.max(0.001);
+        if vertices[0].surface[2] == 0. {
+            // Fit the combined mesh and barrel once, independently of authoring
+            // origin. The model's rear and top anchor the first-person projection.
+            let mut low = Vec3::splat(f32::INFINITY);
+            let mut high = Vec3::splat(f32::NEG_INFINITY);
+            for vertex in &vertices {
+                let p = Vec3::from_array(vertex.pos);
+                low = low.min(p);
+                high = high.max(p);
+            }
+            let size = high - low;
+            let span = size.x.max(2.4 * size.y).max(1.45 * size.z).max(0.001);
+            for vertex in &mut vertices {
+                let [x, y, z] = vertex.pos;
+                vertex.pos = [
+                    ((high.y + low.y) * 0.5 - y) / span,
+                    (z - high.z) / span,
+                    (x - low.x) / span,
+                ];
+                vertex.surface[1] = (x - low.x) / size.x.max(0.001);
+            }
         }
         self.weapon = Some(upload(
             &self.device,
             &self.queue,
             &self.layout,
             &self.camera,
-            Source::Weapon(&vertices, tiles),
+            Source::View(&vertices, tiles),
         ));
     }
 
@@ -482,7 +485,9 @@ fn upload(
 ) -> Mesh {
     // Share the material layout. A neutral row fills the unused lightmap
     // slot for a viewmodel, whose lighting is camera-relative.
-    let side = if matches!(&source, Source::Weapon(..)) {
+    let side = if matches!(&source, Source::View(..)) {
+        TILE * 4
+    } else if matches!(&source, Source::Weapon(..)) {
         TILE * 2
     } else {
         TILE
@@ -500,7 +505,9 @@ fn upload(
                 gpu::FilterMode::Nearest
             },
         ),
-        Source::Weapon(v, p) => (v, p, &[255; 2048], false, gpu::FilterMode::Linear),
+        Source::Weapon(v, p) | Source::View(v, p) => {
+            (v, p, &[255; 2048], false, gpu::FilterMode::Linear)
+        }
     };
     let geometry = device.create_buffer_init(&gpu::util::BufferInitDescriptor {
         label: Some("Scene"),

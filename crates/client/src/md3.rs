@@ -28,6 +28,61 @@ pub(crate) fn load_with_barrel(bytes: &[u8], barrel: &[u8]) -> Result<Model, Str
     Ok(model)
 }
 
+// First-person hand files can have zero surfaces. Their tag_weapon places
+// the gun in camera space (+X forward, +Y left, +Z up), in native map units.
+fn hand_pose(bytes: &[u8]) -> Option<Affine3A> {
+    let data = block(bytes).ok()?;
+    let count = uint(data, 80);
+    if uint(data, 4) != 15 || uint(data, 76) == 0 || count > 128 {
+        return None;
+    }
+    let tags = records::<112>(data, 96, count).ok()?;
+    let tag = tags.iter().find(|t| name(&t[..64]) == "tag_weapon")?;
+    let pose = socket(tag).ok()?;
+    (pose.translation.abs().max_element() < 100.).then_some(pose)
+}
+
+pub fn position_weapon(model: &mut Model, hand: &[u8], id: &str) {
+    let pose = hand_pose(hand).or_else(|| {
+        // Several of the included models have no hand file.
+        let origin = match id {
+            "gauntlet" => vec3(6., -6., -8.),
+            "grenadel" => vec3(8., -6., -9.),
+            "railgun" => vec3(10., -6., -10.),
+            "lightning" => vec3(5., -6., -8.),
+            "plasma" => vec3(9., -6., -10.),
+            _ => return None,
+        };
+        Some(Affine3A::from_translation(origin))
+    });
+    let Some(pose) = pose else {
+        return;
+    };
+    let mut front = 1.0_f32;
+    for v in &mut model.vertices {
+        let p = pose.transform_point3(v.pos.into());
+        v.pos = [-p.y, p.z, p.x];
+        front = front.max(p.x);
+    }
+    for v in &mut model.vertices {
+        v.surface[2] = v.surface[1].max(1.);
+        v.surface[1] = (v.pos[2] / front).clamp(0., 1.);
+    }
+}
+
+// World MD3s use surface.y for the effect. The view pass moves it to
+// surface.z so it can use surface.y for muzzle lighting instead.
+fn effect(material: &str) -> f32 {
+    match material {
+        "models/weapons2/machinegun/sight" => 2.,
+        "models/weapons2/railgun/energy" => 3.,
+        "models/weapons2/railgun/glass" => 4.,
+        "models/weapons2/shotgun/shotgun_laser" => 5.,
+        "models/weapons2/bfg/bfgtube" => 6.,
+        _ => 0.,
+    }
+}
+
 // Both file and surface headers are 108 bytes with the same magic and
 // relative end-offset field. All other field reads use checked records.
 fn block(bytes: &[u8]) -> Result<&[u8], String> {
@@ -201,6 +256,7 @@ impl Model {
             self.materials.push(material);
         }
 
+        let shader = effect(&self.materials[layer]);
         let light = vec3(-0.45, 0.35, 0.82).normalize();
         for triangle in triangles {
             for at in [0, 4, 8] {
@@ -227,7 +283,7 @@ impl Model {
                     pos: transform.transform_point3(p).to_array(),
                     uv,
                     color: [shade; 3],
-                    surface: [layer as f32, 0., 0.],
+                    surface: [layer as f32, shader, 0.],
                     light_uv: [0.5; 2],
                 });
             }
@@ -245,6 +301,7 @@ pub fn character(
     upper: &[u8],
     head: &[u8],
     gun: &[u8],
+    barrel: &[u8],
     skin: &str,
     cfg: &str,
 ) -> Result<Model, String> {
@@ -278,7 +335,12 @@ pub fn character(
         let legs = model.pose(lower, Affine3A::IDENTITY, frame as usize, skin)?;
         let torso = model.pose(upper, get(&legs, "tag_torso")?, clips[11].0 as usize, skin)?;
         model.pose(head, get(&torso, "tag_head")?, 0, skin)?;
-        model.pose(gun, get(&torso, "tag_weapon")?, 0, "")?;
+        let socket = model.append(gun, get(&torso, "tag_weapon")?)?;
+        if let Some(transform) = socket
+            && !barrel.is_empty()
+        {
+            model.append(barrel, transform)?;
+        }
     }
     for v in &mut model.vertices {
         let [x, y, z] = v.pos;
@@ -344,6 +406,21 @@ mod tests {
         }
         s[226] = 127;
         bytes
+    }
+
+    #[test]
+    fn hand_tag_positions_gun_without_renderable_hand_surfaces() {
+        let mut hand = fixture("unused");
+        hand[TAG..TAG + 10].copy_from_slice(b"tag_weapon");
+        set(&mut hand, 84, 0);
+        let mut gun = load(&fixture("models/weapons2/machinegun/sight")).unwrap();
+        position_weapon(&mut gun, &hand, "machinegun");
+        assert_eq!(gun.vertices[0].pos, [-1., 0., 10.]);
+        assert_eq!(gun.vertices[0].surface[2], 2.);
+        assert!(hand_pose(&hand[..TAG]).is_none());
+        let mut custom = load(&fixture("custom")).unwrap();
+        position_weapon(&mut custom, &[], "custom");
+        assert_eq!(custom.vertices[0].surface[2], 0.);
     }
 
     #[test]

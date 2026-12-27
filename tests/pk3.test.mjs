@@ -117,6 +117,7 @@ test("weapon parts and materials resolve across patches without a map", async ()
   });
   const patch = pack("z.pk3", {
     "MODELS/WEAPONS2/MachineGun/MachineGun.md3": "patched",
+    "MODELS/WEAPONS2/MachineGun/MachineGun_hand.md3": "socket",
     "scripts/weapon.shader": "models/weapons/test_beam/body { { map models/weapons/test_beam/paint.tga } }"
   }, true);
   const {levels, weapons, tiles} = await indexPk3([patch,base]);
@@ -127,6 +128,8 @@ test("weapon parts and materials resolve across patches without a map", async ()
   assert.equal(beam.label, "Test beam");
   assert.equal(new TextDecoder().decode(await gun.bytes()), "patched");
   assert.equal(new TextDecoder().decode(await gun.barrel()), "barrel");
+  assert.equal(new TextDecoder().decode(await gun.hand()), "socket");
+  assert.deepEqual(await beam.hand(),new Uint8Array());
   assert.deepEqual(await gun.sound(), new Uint8Array(wav()));
   assert.deepEqual(await beam.barrel(), new Uint8Array());
   assert.deepEqual(await beam.sound(), new Uint8Array());

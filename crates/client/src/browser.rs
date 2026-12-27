@@ -70,9 +70,16 @@ impl Engine {
         Ok(name)
     }
     // A failed import must leave the currently equipped model intact.
-    pub fn prepare_weapon(&mut self, bytes: &[u8], barrel: &[u8]) -> Result<Vec<String>, JsValue> {
+    pub fn prepare_weapon(
+        &mut self,
+        bytes: &[u8],
+        barrel: &[u8],
+        hand: &[u8],
+        id: &str,
+    ) -> Result<Vec<String>, JsValue> {
         self.discard_weapon();
-        let model = md3::load_with_barrel(bytes, barrel)?;
+        let mut model = md3::load_with_barrel(bytes, barrel)?;
+        md3::position_weapon(&mut model, hand, id);
         if !(1..=64).contains(&model.materials.len()) || model.vertices.is_empty() {
             return Err("Weapon needs geometry and between 1 and 64 materials".into());
         }
@@ -82,7 +89,7 @@ impl Engine {
     }
     pub fn install_weapon(&mut self, tiles: Vec<u8>) -> Result<(), JsValue> {
         let model = self.pending_weapon.take().ok_or("No pending weapon")?;
-        if tiles.len() != model.materials.len() * LAYER_BYTES * 4 {
+        if tiles.len() != model.materials.len() * LAYER_BYTES * 16 {
             return Err("Invalid weapon texture layers".into());
         }
         self.gpu.install_weapon(model.vertices, &tiles);
@@ -145,16 +152,18 @@ impl Engine {
         self.gpu.install_pickup(name, model.vertices, &tiles);
         Ok(())
     }
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_actor(
         &mut self,
         lower: &[u8],
         upper: &[u8],
         head: &[u8],
         gun: &[u8],
+        barrel: &[u8],
         skin: &str,
         cfg: &str,
     ) -> Result<Vec<String>, JsValue> {
-        let model = md3::character(lower, upper, head, gun, skin, cfg)?;
+        let model = md3::character(lower, upper, head, gun, barrel, skin, cfg)?;
         let names = model.materials.clone();
         self.pending_actor = Some(model);
         Ok(names)

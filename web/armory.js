@@ -67,12 +67,13 @@ export class Armory {
       return;
     }
     try {
-      const [body, barrel, sound] = await Promise.all([
-        model.bytes(), model.barrel().catch(() => new Uint8Array()), model.sound().catch(() => null)
+      const [body, barrel, sound, hand] = await Promise.all([
+        model.bytes(), model.barrel().catch(() => new Uint8Array()), model.sound().catch(() => null),
+        model.hand().catch(() => new Uint8Array())
       ]);
       if (version !== this.version) return;
-      const materials = engine.prepare_weapon(body, barrel);
-      const tiles = await model.tiles(materials,256);
+      const materials = engine.prepare_weapon(body, barrel, hand, model.id);
+      const tiles = await model.tiles(materials,512);
       if (version !== this.version) return;
       engine.install_weapon(tiles);
       this.current = id;

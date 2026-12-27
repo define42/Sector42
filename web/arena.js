@@ -89,11 +89,11 @@ export async function loadActor(engine, arena, id, slot=2) {
   const gun = arena.weapons[slot-1];
   const textures = await indexPk3([model]);
   const pieces = await Promise.all(parts.map(mesh));
-  const weapon = await gun.bytes();
+  const [weapon,barrel] = await Promise.all([gun.bytes(),gun.barrel()]);
   const skins = (await Promise.all(parts.map(skin))).join("\n");
   const animations = await (await read("animation.cfg")).text();
   if (request !== actorVersion) return;
-  const names = engine.prepare_actor(...pieces,weapon,skins,animations);
+  const names = engine.prepare_actor(...pieces,weapon,barrel,skins,animations);
   const pixels = await textures.tiles(names,256);
   const metal = await arena.tiles(names,256);
   names.forEach((name,i) => {
