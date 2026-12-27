@@ -1,0 +1,14 @@
+# Build only from source and the bundled web assets.
+**
+!Makefile
+!Cargo.toml
+!Cargo.lock
+!build.sh
+!crates/*/Cargo.toml
+!crates/*/src/
+!web/*.html
+!web/*.js
+!web/*.css
+!web/*.svg
+!web/fonts/
+!nginx.conf
