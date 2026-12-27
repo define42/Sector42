@@ -103,6 +103,38 @@ fn pixel(v:Pixel) -> @location(0) vec4f {
     return output_color(c);
 }
 
+// The weapon stays in camera space. The row lengths of the world projection
+// give the viewport aspect even while the player turns or looks straight up.
+@vertex
+fn weapon_vertex(@location(0) pos: vec3f, @location(1) uv: vec2f,
+    @location(2) color: vec3f, @location(3) material: vec3f) -> Pixel {
+    let m = camera.view_proj;
+    let aspect = length(vec3f(m[0].y,m[1].y,m[2].y)) / length(vec3f(m[0].x,m[1].x,m[2].x));
+    let flash = clamp(camera.flags.w,0.,1.);
+    let pitch = 0.055 + flash*0.092;
+    let vertical = pos.y*cos(pitch) + pos.z*sin(pitch);
+    let forward = pos.z*cos(pitch) - pos.y*sin(pitch);
+    // Offset to the right, sighted slightly inward toward the crosshair.
+    let side = pos.x*cos(0.14) - forward*sin(0.14);
+    let depth = 0.52 + pos.x*sin(0.14) + forward*cos(0.14) - flash*0.052;
+    let x = side + mix(0.23,0.34,smoothstep(0.65,1.55,aspect));
+    let y = vertical - 0.20 + 0.004*sin(camera.eye_time.w*2.7);
+    // Letterbox toward the bottom on portrait screens without stretching.
+    let fit = min(1.,aspect/1.22);
+    let xy = vec2f(x/aspect,y)*1.5*fit - vec2f(0.,0.87*(1.-fit)*depth);
+    let clip = vec4f(xy,depth-0.05,depth);
+    return Pixel(clip,uv,color,material,pos,vec2f(0.));
+}
+
+@fragment
+fn weapon_pixel(v:Pixel) -> @location(0) vec4f {
+    let texel = textureSample(tiles,point_sampler,v.uv,i32(v.material.x+0.5));
+    let front = v.material.y;
+    let light = vec3f(0.98,1.,1.09)*v.color + vec3f(0.08,0.055,0.04);
+    let flare = min(1.,camera.flags.w)*(0.12 + 1.65*front*front*front);
+    return output_color(texel.rgb*light + vec3f(0.28,0.8,1.)*flare);
+}
+
 struct Sky {
     @builtin(position) clip: vec4f,
     @location(0) ray: vec3f,

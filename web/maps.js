@@ -34,10 +34,10 @@ export async function inspect(files) {
       levels.push({file,id,label:pak ? id+" · "+file.name : file.name});
     }
   }
-  if (!levels.length) throw Error(issue);
+  if (!levels.length && !pk3.weapons.length) throw Error(issue);
   const first = level => Number(level.id === "start" || /^oa_minia\b/i.test(level.label));
   levels.sort((a,b) => first(b)-first(a) || a.label.localeCompare(b.label, "en", {numeric:true}));
-  return {levels, tiles:pk3.tiles, palette:palette.length ? palette : stationPalette()};
+  return {levels, tiles:pk3.tiles, weapons:pk3.weapons, palette:palette.length ? palette : stationPalette()};
 }
 
 export async function openLevel(engine, collection, index) {

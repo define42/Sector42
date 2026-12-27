@@ -43,11 +43,44 @@ development server binding.
 | Sprint | Hold left Shift |
 | Jump or swim up | Space |
 | Fire pulse rifle | Hold left mouse button or F |
+| Cycle loaded weapon models | Q during combat |
 | Restart | R |
 | Pause | Esc |
 | Rise or descend in free flight | Space or left Ctrl |
 
 On touchscreens use the left stick to move and drag the view to turn.
+
+## Weapon packs
+
+The built-in pulse rifle works without any additional files. To preview
+your own PK3 models, select them in **Maps → Choose files**. You can choose
+a weapon pack alone or alongside maps. Select **Weapon model** before a
+match or while paused. The selection applies to Bot duel and Drone hunt on
+any map. It changes the first-person model and optional firing sound.
+All models use the same pulse rifle damage, ammunition and firing rate.
+
+To ship a pack with the site, put locally supplied PK3s in `assets/weapons/`
+and run the following command at the repository root with Python 3 installed.
+
+```sh
+make weapons
+```
+
+The [bundler](tools/bundle_weapons.py) works offline. It processes archives
+in filename order with later entries overriding earlier paths. It keeps
+weapon models, textures, material files, icons, effects, short WAVs and
+embedded license notices. It excludes maps, game code and music. Review
+the output, credits and any source distribution obligations before publishing.
+Commit `web/armory/index.json` and `web/armory/weapons.pk3` together for
+deployment. The original inputs are Git-ignored and excluded from Docker.
+The default catalog is empty. No OpenArena weapon files are included.
+
+For custom packs, use `models/weapons2/<id>/<id>.md3` or
+`models/weapons/<id>/<id>.md3`. The loader displays the first frame and
+can mount an optional `<id>_barrel.md3` on `tag_barrel`. Place referenced
+images alongside the model and keep optional PCM firing sounds under
+`sound/weapons/<id>/fire.wav` (maximum four seconds and 1 MiB). Animated
+skins and weapon-specific gameplay are outside this importer.
 
 ## Play a single-player Bot duel
 

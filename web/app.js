@@ -1,5 +1,6 @@
 import { inspect, openLevel } from "./maps.js";
-import { enableEffects, refresh } from "./hunt.js";
+import { enableEffects, refresh, setShotSound } from "./hunt.js";
+import { Armory, bundledWeapons } from "./armory.js";
 import init, { Engine } from "./pkg/sector42_client.js";
 
 const $ = id => document.getElementById(id);
@@ -8,7 +9,7 @@ const title = document.querySelector("h1");
 const gameKeys = ["KeyW","KeyS","KeyA","KeyD","ShiftLeft","Space","ControlLeft","KeyF"];
 const held = new Set();
 const touch = matchMedia("(pointer:coarse)").matches;
-let engine, playing = false, imported = false, busy = true;
+let engine, armory, playing = false, imported = false, busy = true;
 let elapsed = 0, score = 0, last = 0, frames = 0, sample = 0, messageTimeout;
 let drag = null, stick = 0, stickId = null, jumping = false;
 let quality = 1;
@@ -51,6 +52,8 @@ function showMenu() {
     $(id).setAttribute("aria-pressed", mode === id);
   }
   $("skill").hidden = !duel || (elapsed > 0 && !finished);
+  $("model").hidden = !hunting || !armory.items.length;
+  $("weaponSelect").disabled = busy;
   $("difficulty").disabled = busy;
   $("course").setAttribute("aria-pressed", mode === "course");
   $("course").textContent = imported ? "Free flight" : "Time trial";
@@ -164,6 +167,17 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+async function loadModels(pack, bundled = false) {
+  const task = armory.load(pack,bundled);
+  $("weaponSelect").replaceChildren(new Option("Pulse rifle",""),
+    ...armory.items.map(m => new Option(m.label,m.id)));
+  await task;
+}
+
+$("weaponSelect").onchange = e => {
+  armory.equip(e.target.value).catch(err => notify("Could not load weapon. " + err));
+};
+
 async function load(files, index = 0) {
   if (busy) return;
   pause();
@@ -173,12 +187,21 @@ async function load(files, index = 0) {
   $("fileStatus").textContent = "Reading map data…";
   try {
     const next = files ? await inspect(files) : collection;
-    map = await openLevel(engine,next,index);
-    collection = next;
-    levelIndex = index;
-    imported = true;
-    mode = !engine.can_hunt() ? "course" : next.levels[index].bytes ? "duel" : "hunt";
-    reset();
+    if (next.levels.length) {
+      map = await openLevel(engine,next,index);
+      collection = next;
+      levelIndex = index;
+      imported = true;
+      mode = !engine.can_hunt() ? "course" : next.levels[index].bytes ? "duel" : "hunt";
+      reset();
+    } else if (mode === "course" && engine.can_hunt()) {
+      mode = "duel";
+      reset();
+    }
+    if (files && next.weapons.length) {
+      try { await loadModels(next); }
+      catch (error) { notify("Could not load weapon. " + error); }
+    }
     $("fileStatus").textContent = "";
     library.close();
     if (mode === "course") notify("No player collision data. Free flight is available.");
@@ -240,6 +263,11 @@ window.onkeydown = e => {
   if (e.ctrlKey && e.code === "KeyR") return;
   if (e.code === "KeyR" && !e.repeat) return reset();
   if (!playing) return;
+  if (mode !== "course" && armory.items.length && e.code === "KeyQ" && !e.repeat) {
+    const select = $("weaponSelect");
+    select.selectedIndex = (select.selectedIndex + 1) % select.length;
+    select.dispatchEvent(new Event("change"));
+  }
   if (e.code === "KeyF" && !e.repeat) tap = true;
   if (gameKeys.includes(e.code) || e.code.startsWith("Arrow")) {
     e.preventDefault();
@@ -305,6 +333,18 @@ try {
     engine = await Engine.start(canvas,true);
   }
   $("backend").textContent = engine.backend();
+  armory = new Armory(engine,(model, sound) => {
+    $("weapon").hidden = !!model;
+    $("weaponSelect").value = model?.id ?? "";
+    setShotSound(sound);
+    if (playing) notify(model?.label ?? "Pulse rifle",900);
+  });
+  try {
+    const pack = await bundledWeapons();
+    if (pack) await loadModels(pack,true);
+  } catch (error) {
+    notify("Using the pulse rifle. " + error);
+  }
   document.body.classList.add("ready");
   busy = false;
   controls();

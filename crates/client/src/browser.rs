@@ -1,4 +1,9 @@
-use crate::{demo, renderer::Renderer, scene::Scene, simulation::Simulation};
+use crate::{
+    demo, md3,
+    renderer::Renderer,
+    scene::{LAYER_BYTES, Scene},
+    simulation::Simulation,
+};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
@@ -7,6 +12,7 @@ pub struct Engine {
     gpu: Renderer,
     sim: Simulation,
     pending: Option<sector42_bsp::ibsp::Level>,
+    pending_weapon: Option<md3::Model>,
 }
 
 #[wasm_bindgen]
@@ -19,6 +25,7 @@ impl Engine {
             gpu,
             sim: Simulation::new(scene),
             pending: None,
+            pending_weapon: None,
         })
     }
     pub fn backend(&self) -> String {
@@ -57,6 +64,32 @@ impl Engine {
         self.gpu.replace(&scene);
         self.sim = Simulation::new(scene);
         Ok(name)
+    }
+    // A failed import must leave the currently equipped model intact.
+    pub fn prepare_weapon(&mut self, bytes: &[u8], barrel: &[u8]) -> Result<Vec<String>, JsValue> {
+        self.discard_weapon();
+        let model = md3::load_with_barrel(bytes, barrel)?;
+        if !(1..=64).contains(&model.materials.len()) || model.vertices.is_empty() {
+            return Err("Weapon needs geometry and between 1 and 64 materials".into());
+        }
+        let names = model.materials.clone();
+        self.pending_weapon = Some(model);
+        Ok(names)
+    }
+    pub fn install_weapon(&mut self, tiles: Vec<u8>) -> Result<(), JsValue> {
+        let model = self.pending_weapon.take().ok_or("No pending weapon")?;
+        if tiles.len() != model.materials.len() * LAYER_BYTES {
+            return Err("Invalid weapon texture layers".into());
+        }
+        self.gpu.install_weapon(model.vertices, &tiles);
+        Ok(())
+    }
+    pub fn discard_weapon(&mut self) {
+        self.pending_weapon = None;
+    }
+    pub fn clear_weapon(&mut self) {
+        self.discard_weapon();
+        self.gpu.clear_weapon();
     }
     pub fn can_hunt(&self) -> bool {
         self.sim.can_hunt()
@@ -120,6 +153,7 @@ impl Engine {
             width,
             height,
             self.sim.camera(width as f32 / height as f32, time),
+            dt > 0.,
         )?;
         Ok(self.sim.mask)
     }

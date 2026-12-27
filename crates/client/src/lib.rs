@@ -8,6 +8,8 @@ mod renderer;
 mod combat;
 mod demo;
 mod duel;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod md3;
 mod scene;
 mod simulation;
 mod textures;

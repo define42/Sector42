@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := build
-.PHONY: setup build serve test
+.PHONY: setup build serve test weapons
 
 HOST ?= 127.0.0.1
 PORT ?= 3000
@@ -26,3 +26,7 @@ serve: build
 test: setup
 	cargo test --locked --workspace
 	cargo check --locked --target $(TARGET) -p sector42-client
+	python3 -B -m unittest discover -s tests -p 'test_*.py'
+
+weapons:
+	python3 tools/bundle_weapons.py

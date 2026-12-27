@@ -10,5 +10,7 @@
 !web/*.js
 !web/*.css
 !web/*.svg
+!web/armory/index.json
+!web/armory/weapons.pk3
 !web/fonts/
 !nginx.conf
