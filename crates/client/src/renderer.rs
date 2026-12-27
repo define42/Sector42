@@ -319,6 +319,7 @@ fn upload(
         address_mode_v: gpu::AddressMode::Repeat,
         ..Default::default()
     });
+    let channels = if scene.ibsp { 4 } else { 1 };
     let atlas = device
         .create_texture_with_data(
             queue,
@@ -326,13 +327,17 @@ fn upload(
                 label: Some("Static lighting"),
                 size: gpu::Extent3d {
                     width: 2048,
-                    height: (scene.lightmap.len() / 2048) as u32,
+                    height: (scene.lightmap.len() / (2048 * channels)) as u32,
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: gpu::TextureDimension::D2,
-                format: gpu::TextureFormat::R8Unorm,
+                format: if scene.ibsp {
+                    gpu::TextureFormat::Rgba8Unorm
+                } else {
+                    gpu::TextureFormat::R8Unorm
+                },
                 usage: gpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             },

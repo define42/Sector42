@@ -14,9 +14,13 @@ let drag = null, stick = 0, stickId = null, jumping = false;
 let quality = 1;
 let map = "Relay Station";
 let levelIndex = 0;
-let collection, hunting = false, firing = false, tap = false;
+let collection, mode = "course", firing = false, tap = false;
 const library = $("library");
-const ended = () => hunting ? engine.kills() === 9 || !engine.health() : score === 3;
+function ended() {
+  if (mode === "duel") return engine.kills() >= 5 || engine.rival_points() >= 5;
+  if (mode === "hunt") return engine.kills() === 9 || !engine.health();
+  return score === 3;
+}
 
 function notify(text, duration = 3600) {
   $("notice").textContent = text;
@@ -27,8 +31,9 @@ function notify(text, duration = 3600) {
 
 function showMenu() {
   const finished = ended();
+  const hunting = mode !== "course", duel = mode === "duel";
   const flying = imported && !hunting;
-  const dead = hunting && !engine.health();
+  const dead = duel ? engine.rival_points() >= 5 : hunting && !engine.health();
   $("intro").hidden = playing;
   $("crosshair").hidden = !playing;
   $("touch").hidden = !playing || !touch;
@@ -40,27 +45,36 @@ function showMenu() {
   $("next").hidden = !imported || !finished || dead || collection.levels.length < 2;
   $("next").disabled = busy;
   for (const id of ["load","play","home","course","browse","switch"]) $(id).disabled = busy;
-  $("hunt").disabled = busy || !engine.can_hunt();
-  $("hunt").title = engine.can_hunt() ? "" : "This map has no collision hulls";
-  $("hunt").setAttribute("aria-pressed", hunting);
-  $("course").setAttribute("aria-pressed", !hunting);
+  for (const id of ["hunt","duel"]) {
+    $(id).disabled = busy || !engine.can_hunt();
+    $(id).title = engine.can_hunt() ? "" : "This map has no collision hulls";
+    $(id).setAttribute("aria-pressed", mode === id);
+  }
+  $("skill").hidden = !duel || (elapsed > 0 && !finished);
+  $("difficulty").disabled = busy;
+  $("course").setAttribute("aria-pressed", mode === "course");
   $("course").textContent = imported ? "Free flight" : "Time trial";
-  $("label").textContent = dead ? "Signal lost" : finished ? "Run complete" : elapsed ? "Paused" :
-    hunting ? "Drone hunt" : flying ? "Map viewer" : "Demo map";
+  $("label").textContent = duel && finished ? (dead ? "Defeat" : "Victory") :
+    dead ? "Signal lost" : finished ? "Run complete" : elapsed ? "Paused" :
+    duel ? "Bot duel" : hunting ? "Drone hunt" : flying ? "Map viewer" : "Demo map";
   title.textContent = map;
-  $("objective").textContent = dead ? engine.kills()+" / 9 drones down. Try again." :
+  const fireHint = touch ? "Hold Fire to shoot." : "Hold left click or F to fire.";
+  $("objective").textContent = duel && (finished || elapsed) ?
+    "You " + engine.kills() + " – " + engine.rival_points() + " Bot · " + clock(elapsed) :
+    duel ? "First to 5 frags. " + fireHint :
+    dead ? engine.kills()+" / 9 drones down. Try again." :
     finished ? (hunting ? "All drones down in " : "All cores recovered in ") + clock(elapsed) + "." :
-    hunting ? "Survive three waves. " + (touch ? "Hold Fire to shoot." : "Hold left click or F to fire.") :
+    hunting ? "Survive three waves. " + fireHint :
     flying ? "Free flight · " + (touch ? "Drag to look and fly forward to ascend." : "Space to rise, Ctrl to descend.") :
     "Collect all 3 energy cores as fast as you can.";
-  $("action").textContent = finished ? "Run again" : elapsed ? "Resume" :
-    hunting ? "Start hunt" : flying ? "Explore map" : "Start run";
+  $("action").textContent = finished ? (duel ? "Rematch" : "Run again") : elapsed ? "Resume" :
+    duel ? "Start duel" : hunting ? "Start hunt" : flying ? "Explore map" : "Start run";
   $("jumptext").textContent = $("jump").textContent = flying ? "Rise" : "Jump";
   document.title = "Sector42 · " + map;
 }
 
 function reset() {
-  engine.restart(hunting);
+  engine.restart(mode === "hunt", mode === "duel", Number($("difficulty").value));
   firing = tap = false;
   score = elapsed = 0;
   $("score").textContent = 0;
@@ -84,7 +98,7 @@ function pause() {
 function play() {
   if (playing || busy || library.open) return;
   if (ended()) reset();
-  if (hunting) {
+  if (mode !== "course") {
     try { enableEffects(); } catch { notify("Audio unavailable"); }
   }
   playing = true;
@@ -122,8 +136,9 @@ function frame(now) {
   try {
     const mask = engine.frame(w,h,playing ? dt : 0,now/1000,keys);
     const count = (mask&1) + ((mask>>1)&1) + ((mask>>2)&1);
-    if (playing && hunting) {
-      refresh(engine);
+    if (playing && mode !== "course") {
+      const point = refresh(engine,mode === "duel");
+      if (point) notify(point,1050);
       if (ended()) { $("notice").hidden = true; pause(); }
     } else if (count !== score) {
       score = count;
@@ -162,11 +177,11 @@ async function load(files, index = 0) {
     collection = next;
     levelIndex = index;
     imported = true;
-    hunting = engine.can_hunt();
+    mode = !engine.can_hunt() ? "course" : next.levels[index].bytes ? "duel" : "hunt";
     reset();
     $("fileStatus").textContent = "";
     library.close();
-    if (!hunting) notify("No player collision data. Free flight is available.");
+    if (mode === "course") notify("No player collision data. Free flight is available.");
   } catch (error) {
     $("fileStatus").textContent = "Could not open map. " + error;
   } finally {
@@ -190,17 +205,19 @@ $("home").onclick = () => {
   pause();
   engine.station();
   map = "Relay Station";
-  imported = hunting = false;
+  imported = false;
+  mode = "course";
   reset();
 };
-for (const mode of ["course","hunt"]) {
-  $(mode).onclick = () => {
-    if (busy || (mode === "hunt") === hunting) return;
+for (const id of ["course","hunt","duel"]) {
+  $(id).onclick = () => {
+    if (busy || mode === id) return;
     pause();
-    hunting = mode === "hunt";
+    mode = id;
     reset();
   };
 }
+$("difficulty").onchange = () => { if (!ended()) reset(); };
 window.ondragover = e => { e.preventDefault(); $("drop").hidden = false; };
 window.ondragleave = e => { if (!e.relatedTarget) $("drop").hidden = true; };
 window.ondrop = e => { e.preventDefault(); $("drop").hidden = true; load(Array.from(e.dataTransfer.files)); };
@@ -218,6 +235,7 @@ document.onpointerlockchange = () => { if (!document.pointerLockElement) pause()
 window.onkeydown = e => {
   if (busy || library.open || e.altKey || e.metaKey || (!playing && e.ctrlKey)) return;
   if (e.code === "Escape") return pause();
+  if (!playing && e.target.tagName === "SELECT") return;
   if (e.code === "Enter" && !playing && e.target.tagName !== "BUTTON") return play();
   if (e.ctrlKey && e.code === "KeyR") return;
   if (e.code === "KeyR" && !e.repeat) return reset();
@@ -232,7 +250,7 @@ window.onkeyup = e => held.delete(e.code);
 
 function controls() {
   canvas.onclick = () => { if (!ended()) play(); };
-  const shoot = () => { if (playing && hunting) firing = tap = true; };
+  const shoot = () => { if (playing && mode !== "course") firing = tap = true; };
   canvas.onmousedown = e => { if (!touch && e.button === 0) shoot(); };
   window.onmouseup = () => firing = false;
   $("fire").onpointerdown = e => { $("fire").setPointerCapture(e.pointerId); shoot(); };

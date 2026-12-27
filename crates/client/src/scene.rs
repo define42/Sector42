@@ -27,11 +27,46 @@ pub struct Scene {
     pub yaw: f32,
     pub name: String,
     pub imported: bool,
+    pub ibsp: bool,
     pub hulls: Option<sector42_bsp::Hulls>,
     pub markers: Vec<Vec3>,
 }
 
 impl Scene {
+    pub fn from_ibsp(map: sector42_bsp::ibsp::Level, pixels: Vec<u8>) -> Result<Self, String> {
+        let count = map.materials.len();
+        if count == 0 || count > MAX_LAYERS || pixels.len() != count * LAYER_BYTES {
+            return Err("Invalid arena texture layers".into());
+        }
+        let &(origin, angle) = map.spawns.first().ok_or("Arena needs a player spawn")?;
+        let mut vertices: Vec<_> = map
+            .vertices
+            .into_iter()
+            .map(|v| Vertex {
+                pos: crate::walk::world(v.position).to_array(),
+                uv: v.uv,
+                light_uv: v.light_uv,
+                color: [1.; 3],
+                surface: [v.texture as f32, 0., 0.],
+            })
+            .collect();
+        crate::combat::meshes(&mut vertices);
+        let markers = map.markers.into_iter().map(crate::walk::world).collect();
+        Ok(Self {
+            vertices,
+            pixels,
+            lightmap: map.lightmap,
+            solids: Vec::new(),
+            spawn: crate::walk::world(origin),
+            yaw: -angle.to_radians(),
+            name: map.name,
+            imported: true,
+            ibsp: true,
+            hulls: map.hulls.blocks_players().then_some(map.hulls),
+            markers,
+        })
+    }
+
     pub fn from_quake(map: sector42_bsp::Level) -> Result<Self, String> {
         if map.textures.len() > MAX_LAYERS {
             return Err(format!(
@@ -71,6 +106,7 @@ impl Scene {
             spawn: crate::walk::world(map.spawn),
             yaw: -map.yaw.to_radians(),
             imported: true,
+            ibsp: false,
             hulls: map.hulls,
             markers: map.markers.into_iter().map(crate::walk::world).collect(),
         })

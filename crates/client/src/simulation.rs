@@ -1,6 +1,7 @@
 use crate::{
     combat::{Arena, Hunt},
     demo::SHARDS,
+    duel::Duel,
     scene::Scene,
     walk::Walker,
 };
@@ -12,11 +13,15 @@ pub struct Simulation {
     walker: Walker,
     spawn: Vec3,
     arena_start: Vec3,
+    fall_limit: f32,
     start_yaw: f32,
     yaw: f32,
     pitch: f32,
     solids: Vec<Aabb>,
     imported: bool,
+    ibsp: bool,
+    pub duel: Option<Duel>,
+    pub difficulty: u8,
     hulls: Option<sector42_bsp::Hulls>,
     markers: Vec<Vec3>,
     pub hunting: bool,
@@ -29,8 +34,20 @@ impl Simulation {
         let arena_start = scene.hulls.as_ref().map_or(scene.spawn, |h| {
             crate::walk::arena_start(scene.spawn, &scene.markers, h)
         });
+        // Space arenas may have only sky below their walkable platforms.
+        let fall_limit = if scene.imported {
+            scene
+                .vertices
+                .iter()
+                .filter(|v| v.surface[2] == 0.)
+                .fold(arena_start.y, |y, v| y.min(v.pos[1]))
+                - 3.
+        } else {
+            -7. + 1.65
+        };
         let mut sim = Self {
             arena_start,
+            fall_limit,
             player: Player::new(scene.spawn),
             walker: Walker::new(scene.spawn),
             spawn: scene.spawn,
@@ -39,6 +56,9 @@ impl Simulation {
             pitch: 0.,
             solids: scene.solids,
             imported: scene.imported,
+            ibsp: scene.ibsp,
+            duel: (scene.ibsp && scene.hulls.is_some()).then(|| Duel::new(3)),
+            difficulty: 3,
             hunting: scene.hulls.is_some(),
             hulls: scene.hulls,
             markers: scene.markers,
@@ -49,14 +69,13 @@ impl Simulation {
         sim
     }
     pub fn restart(&mut self) {
-        self.player = Player::new(self.spawn);
-        self.walker = Walker::new(self.arena_start);
-        self.yaw = self.start_yaw;
-        self.pitch = if self.imported || self.hunting {
-            0.
-        } else {
-            0.065
-        };
+        self.respawn();
+        if !self.imported && !self.hunting {
+            self.pitch = 0.065;
+        }
+        if self.duel.is_some() {
+            self.duel = Some(Duel::new(self.difficulty));
+        }
         self.mask = 0;
         self.hunt = Hunt::new();
     }
@@ -85,7 +104,11 @@ impl Simulation {
         }
     }
     pub fn bearing(&self) -> f32 {
-        self.hunt.bearing(self.eye(), self.yaw)
+        if let Some(duel) = &self.duel {
+            duel.bearing(self.eye(), self.yaw)
+        } else {
+            self.hunt.bearing(self.eye(), self.yaw)
+        }
     }
     pub fn update(&mut self, dt: f32, keys: u32) {
         let key = |bit: u32| ((keys >> bit) & 1) as f32;
@@ -105,11 +128,13 @@ impl Simulation {
             self.walker.update(dt, wish, sprint, jump, hulls);
         } else {
             self.player.update(dt, wish, sprint, jump, &self.solids);
-            if self.player.feet.y < -7. {
-                self.player = Player::new(self.spawn);
-                self.yaw = self.start_yaw;
-                self.pitch = 0.;
+        }
+        if self.eye().y < self.fall_limit {
+            if let Some(duel) = &mut self.duel {
+                duel.fall();
             }
+            self.respawn();
+            return;
         }
         if self.hunting {
             let arena = Arena {
@@ -117,8 +142,14 @@ impl Simulation {
                 boxes: &self.solids,
                 markers: &self.markers,
             };
-            self.hunt
-                .update(dt, &arena, self.eye(), self.direction(), key(7) > 0.);
+            let (eye, dir) = (self.eye(), self.direction());
+            if let Some(duel) = &mut self.duel {
+                if duel.update(dt, &arena, eye, dir, key(7) > 0.) {
+                    self.respawn();
+                }
+            } else {
+                self.hunt.update(dt, &arena, eye, dir, key(7) > 0.);
+            }
         } else {
             for (i, p) in SHARDS.iter().enumerate() {
                 if (self.player.feet + Vec3::Y).distance(*p) < 1.17 {
@@ -126,6 +157,13 @@ impl Simulation {
                 }
             }
         }
+    }
+
+    fn respawn(&mut self) {
+        self.walker = Walker::new(self.arena_start);
+        self.player = Player::new(self.spawn);
+        self.yaw = self.start_yaw;
+        self.pitch = 0.;
     }
 
     pub fn camera(&self, aspect: f32, time: f32) -> [[f32; 4]; 13] {
@@ -136,7 +174,9 @@ impl Simulation {
         data[..4].copy_from_slice(&vp.to_cols_array_2d());
         data[4..8].copy_from_slice(&vp.inverse().to_cols_array_2d());
         data[8] = eye.extend(time).to_array();
-        if self.hunting {
+        if let Some(duel) = &self.duel {
+            duel.camera(&mut data);
+        } else if self.hunting {
             self.hunt.camera(&mut data);
         } else {
             for (i, p) in SHARDS.iter().enumerate() {
@@ -145,7 +185,11 @@ impl Simulation {
                     .to_array();
             }
         }
-        data[12][0] = u8::from(self.imported) as f32;
+        data[12][0] = if self.ibsp {
+            2.
+        } else {
+            u8::from(self.imported) as f32
+        };
         data
     }
 }
@@ -255,4 +299,72 @@ fn local_map_walkthrough() {
     }
     assert!(total > 0);
     eprintln!("Verified movement and completed Drone Hunt on {total} maps");
+}
+
+// Exercise spawn selection and combat without bundling any game assets.
+#[test]
+#[ignore = "set SECTOR42_ARENAS to a folder containing unpacked IBSP46 maps"]
+fn local_duel() {
+    fn play(path: &std::path::Path) -> Result<f32, String> {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let map = sector42_bsp::ibsp::load(&bytes)?;
+        // Collision and simulation need no external image files.
+        let layers = map.materials.len().min(crate::scene::MAX_LAYERS);
+        let scene = Scene::from_ibsp(map, vec![0; layers * crate::scene::LAYER_BYTES])?;
+        let mut sim = Simulation::new(scene);
+        const DT: f32 = 1. / 60.;
+        let mut seconds = 0.;
+        for fire in [true, false] {
+            sim.restart();
+            for tick in 1..=90 * 60 {
+                if fire {
+                    let frame = sim.camera(1., tick as f32 * DT);
+                    if frame[9][3] != 0. {
+                        let v = Vec3::from_slice(&frame[9]) - sim.eye();
+                        sim.yaw = v.x.atan2(-v.z);
+                        sim.pitch = v.y.atan2(v.with_y(0.).length()).clamp(-1.54, 1.54);
+                    }
+                }
+                sim.update(DT, if fire { 128 } else { 0 });
+                if sim.duel.as_ref().is_some_and(Duel::complete) {
+                    seconds += tick as f32 * DT;
+                    break;
+                }
+            }
+            let duel = sim.duel.as_ref().ok_or("Arena did not start a duel")?;
+            if !duel.complete() || (duel.points == crate::duel::LIMIT) != fire {
+                return Err(format!(
+                    "fire={fire} score {}–{} at {:?}",
+                    duel.points, duel.rival_points, sim.arena_start
+                ));
+            }
+        }
+        Ok(seconds)
+    }
+
+    let dir = std::env::var("SECTOR42_ARENAS").unwrap();
+    let mut total = 0;
+    let mut failures = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if !path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("bsp"))
+        {
+            continue;
+        }
+        total += 1;
+        match play(&path) {
+            Ok(seconds) => eprintln!("{path:?} finished both matches in {seconds:.2}s"),
+            Err(reason) => failures.push(format!("{path:?} {reason}")),
+        }
+    }
+    assert!(total > 0, "No arena BSPs found");
+    assert!(
+        failures.is_empty(),
+        "{} of {total} arenas failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    eprintln!("Verified wins and losses on all {total} arenas");
 }

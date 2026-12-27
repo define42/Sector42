@@ -1,5 +1,7 @@
-//! Collision against the static world. Both BSP tree formats become the same
-//! representation: children are node indices or negative content codes.
+//! Static world collision using BSP29/BSP2 clip trees or IBSP46 brushes.
+
+mod brush;
+
 use crate::{dot, int, point, records, scalar, short};
 
 type Point = [f32; 3];
@@ -7,9 +9,13 @@ const SOLID: i32 = -2;
 const EPSILON: f32 = 1.0 / 32.0;
 
 #[derive(Clone, Debug)]
-pub struct Hulls {
-    ray: Tree,
-    player: Tree,
+pub struct Hulls(World);
+
+#[derive(Clone, Debug)]
+enum World {
+    /// Ray tree followed by the expanded player tree.
+    Trees([Tree; 2]),
+    Brushes(brush::Brushes),
 }
 
 #[derive(Clone, Debug)]
@@ -50,8 +56,16 @@ fn valid(p: Point) -> bool {
 }
 
 impl Hulls {
-    fn tree(&self, player: bool) -> &Tree {
-        if player { &self.player } else { &self.ray }
+    /// Decode static convex brushes belonging to the IBSP46 world model.
+    pub fn from_ibsp(bytes: &[u8]) -> Result<Self, String> {
+        Ok(Self(World::Brushes(brush::decode(bytes)?)))
+    }
+
+    pub fn blocks_players(&self) -> bool {
+        match &self.0 {
+            World::Trees(_) => true,
+            World::Brushes(world) => world.blocks_players(),
+        }
     }
 
     /// Use the expanded player hull for movement, or the point hull for rays.
@@ -60,7 +74,10 @@ impl Hulls {
         if !valid(point) {
             return SOLID;
         }
-        let tree = self.tree(player);
+        let tree = match &self.0 {
+            World::Trees(trees) => &trees[usize::from(player)],
+            World::Brushes(world) => return world.contents(player, point),
+        };
         let mut i = tree.root;
         while i >= 0 {
             let node = &tree.nodes[i as usize];
@@ -75,7 +92,10 @@ impl Hulls {
         if !valid(start) || !valid(end) {
             return BLOCKED;
         }
-        let tree = self.tree(player);
+        let tree = match &self.0 {
+            World::Trees(trees) => &trees[usize::from(player)],
+            World::Brushes(world) => return world.trace(player, start, end),
+        };
         tree.intersect(tree.root, [start, end], 0., 1., BLOCKED)
             .unwrap_or(CLEAR)
     }
@@ -225,5 +245,5 @@ pub(super) fn decode<const NODE: usize, const CLIP: usize, const LEAF: usize>(
         let mut budget = 262_144;
         tree.validate(tree.root, 0, &mut budget)?;
     }
-    Ok(Some(Hulls { ray, player }))
+    Ok(Some(Hulls(World::Trees([ray, player]))))
 }

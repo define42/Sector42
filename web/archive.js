@@ -11,7 +11,9 @@ async function view(file, start, length) {
   return new DataView(await file.slice(start, start + length).arrayBuffer());
 }
 
-async function directory(file, add) {
+// PK3s also use ZIP32. Callers can retain selected directory entries and
+// extract them later, without reading the full pack into memory.
+export async function directory(file, add, include = wanted) {
   // The ZIP32 end record can be followed by up to 65535 bytes of comment.
   const length = Math.min(file.size, 22 + 65535);
   const tail = await view(file, file.size - length, length);
@@ -33,7 +35,7 @@ async function directory(file, add) {
     const original = new Uint8Array(dir.buffer, p + 46, n);
     const path = decoder.decode(original).replaceAll("\\", "/");
     const name = path.split("/").pop();
-    if (wanted(name)) {
+    if (include(name, path)) {
       check(n <= 4096 && !path.startsWith("/") && !path.split("/").includes("..") && !/[:\x00-\x1f]/.test(path));
       const flags = u16(dir, p + 8);
       const method = u16(dir, p + 10);
@@ -44,7 +46,7 @@ async function directory(file, add) {
       check(!(flags & ~0x080e) && (u32(dir, p + 38) >>> 28) !== 10);
       check((method === 0 && packed === size) || method === 8);
       check(packed <= size + MiB && offset + 30 + n + packed <= start);
-      add({ file, name, size, packed, offset, flags, method, crc: u32(dir, p + 16),
+      add({ file, path, name, size, packed, offset, flags, method, crc: u32(dir, p + 16),
         limit: start, original: original.slice() });
     }
     p = next;
@@ -57,7 +59,7 @@ const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
   return value;
 });
 
-async function extract({ file, name, size, packed, offset, flags, method, crc, limit, original }) {
+export async function extract({ file, name, size, packed, offset, flags, method, crc, limit, original }) {
   const local = await view(file, offset, 30 + original.length);
   check(u32(local, 0) === 0x04034b50 && u16(local, 6) === flags && u16(local, 8) === method);
   check(u16(local, 26) === original.length && original.every((v, i) => local.getUint8(30 + i) === v));

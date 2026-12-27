@@ -1,6 +1,6 @@
 //! Extract the world title, player start and point markers. Entities and scripts never run.
 
-fn token<'a>(input: &mut &'a str) -> Result<&'a str, String> {
+pub(super) fn token<'a>(input: &mut &'a str) -> Result<&'a str, String> {
     loop {
         *input = input.trim_start();
         if input.starts_with("//") {
@@ -33,7 +33,7 @@ fn number(text: &str) -> Result<f32, String> {
         .ok_or_else(|| "Invalid player start".to_string())
 }
 
-fn position(origin: &str) -> Result<[f32; 3], String> {
+pub(super) fn position(origin: &str) -> Result<[f32; 3], String> {
     let mut coords = origin.split_whitespace();
     let mut coord = || number(coords.next().unwrap_or(""));
     Ok([coord()?, coord()?, coord()?])

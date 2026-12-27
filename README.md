@@ -4,9 +4,9 @@ A Rust and WebAssembly first-person engine for the browser. The client uses
 `wgpu` with WebGPU and a WebGL 2 fallback. **Relay Station** is a short
 single-player time trial built into the engine. Cross the bridge, pass through
 the gate and find all three floating energy cores. The station, surface
-textures and sky are generated locally. Select **Drone hunt** to fight three
-waves of flying sentries here, or use **Maps** to play on local Quake or
-LibreQuake levels.
+textures and sky are generated locally. Select **Bot duel** for a one-on-one
+match or **Drone hunt** to fight three waves of flying sentries. Use **Maps**
+to play on local OpenArena, Quake or LibreQuake levels.
 
 ![Relay Station at dusk with an energy core above the bridge](docs/relay-station.jpg)
 
@@ -30,6 +30,8 @@ development server binding.
   with the `application/wasm` MIME type.
 - `make test` runs the Rust tests, including the course walkthrough, synthetic
   map imports and WGSL validation, then checks the WASM client.
+- `node --test tests/pk3.test.mjs` runs the optional PK3 reader tests with
+  Node 24. It needs no game files or npm packages.
 
 ## Controls
 
@@ -46,6 +48,27 @@ development server binding.
 | Rise or descend in free flight | Space or left Ctrl |
 
 On touchscreens use the left stick to move and drag the view to turn.
+
+## Play a single-player Bot duel
+
+1. Select **Bot duel** on Relay Station to play immediately. To use an OpenArena
+   map, open **Maps → Choose files** and select the PK3 files together from your
+   local `baseoa` folder. Include the map and texture packs, such as
+   `pak1-maps.pk3` and `pak4-textures.pk3`. A standalone IBSP46 file also
+   works. Missing images get generated textures.
+2. Select a skill from **1 · Rookie** to **5 · Expert** and press **Start duel**.
+   The orange pointer tracks the bot. Aim for its visor, fire with the mouse
+   or **F**, and use walls for cover. Moving sideways can throw off its aim.
+3. First to five frags wins. Your score is on the left of the scoreline.
+   Both players recover full health between points. Select **Rematch** to
+   try another skill or **Next map** after a win. To pick an arena directly,
+   press **Esc** and choose **Maps → Selected level → Open**.
+
+The browser reads the selected files locally. Sector42 supplies the opponent,
+weapons, scoring and movement. Its bot follows the terrain, searches for routes
+around nearby obstacles and can relocate if it gets stuck. The engine does
+not run OpenArena's game code, AAS navigation or tournament progression.
+There are no item pickups, jump pads, scripted lifts or online matches.
 
 ## Play on Quake and LibreQuake maps
 
@@ -71,6 +94,14 @@ hulls open in free flight only.
 
 ### Import and test details
 
+- OpenArena PK3 and IBSP46 support includes indexed triangles, curved patches,
+  baked RGB lighting and collision against static world brushes. Patches
+  need underlying brushes for collision. Shader references resolve to a
+  single local TGA, JPEG or PNG where possible. Animated effects, skyboxes
+  and multipass materials are approximated or omitted.
+- Select up to 64 PK3s containing up to 512 maps. The browser indexes their
+  directories and reads the selected BSP and its textures on demand. Maps
+  may use up to 256 materials. Extract release ZIPs before selecting PK3s.
 - BSP29 and modern BSP2, with up to 256 texture layers sampled at 128 × 128.
   Include `palette.lmp` or a PAK containing `gfx/palette.lmp` for the intended
   colors. Otherwise the client uses Sector42's own color ramps.
@@ -82,6 +113,14 @@ hulls open in free flight only.
 
 ```sh
 SECTOR42_MAPS=/absolute/path/to/maps cargo test -p sector42-client local_map_walkthrough -- --ignored --nocapture
+```
+
+The optional Bot duel test runs two matches per IBSP46 map, one with an
+auto-aiming player and one with an idle player. Both outcomes were verified
+on the 50 maps in OpenArena's `pak1-maps.pk3` from Debian's `openarena-081-maps`.
+
+```sh
+SECTOR42_ARENAS=/absolute/path/to/maps cargo test -p sector42-client local_duel -- --ignored --nocapture
 ```
 
 ## Docker
